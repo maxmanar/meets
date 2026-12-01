@@ -2,6 +2,8 @@
 import { kv } from '@vercel/kv';
 import { NextResponse } from 'next/server';
 
+export const dynamic = 'force-dynamic';
+
 let fallbackUsers = global.fallbackUsers || {};
 let liveMessages = global.liveMessages || [];
 global.fallbackUsers = fallbackUsers;
@@ -10,23 +12,27 @@ global.liveMessages = liveMessages;
 export async function POST(req: Request) {
   try {
     const body = await req.text();
+    if (!body) return NextResponse.json({ ok: true });
     const data = JSON.parse(body);
 
-    // إذا كان الطلب إرسال رسالة فورية لجميع الحاضرين
+    // معالجة الرسائل الفورية مع حماية السيرفر من الضغط
     if (data.action === 'message' && data.msg) {
       liveMessages.push({ ...data.msg, timestamp: Date.now() });
-      // الاحتفاظ بآخر 30 رسالة مؤقتة فقط في الذاكرة الحية لضمان وصولها للجميع
-      if (liveMessages.length > 30) liveMessages.shift();
+      // الاحتفاظ بآخر 25 رسالة نشطة فقط في الرام لمنع أي تعليق تحت الضغط العالي
+      if (liveMessages.length > 25) {
+        liveMessages = liveMessages.slice(-25);
+        global.liveMessages = liveMessages;
+      }
       return NextResponse.json({ sent: true });
     }
 
-    // حفظ وتثبيت اسم المتصفح وحالة الاتصال في قاعدة البيانات
+    // حفظ وتثبيت اسم المتصفح وحالة الاتصال
     const { deviceId, name, status } = data;
-    if (!deviceId || !name) return NextResponse.json({ error: 'Missing' }, { status: 400 });
+    if (!deviceId || !name) return NextResponse.json({ ok: false });
 
     const userData = {
       id: deviceId,
-      name: name,
+      name: String(name).slice(0, 25),
       status: status || 'online',
       lastSeen: Date.now(),
     };
@@ -59,8 +65,8 @@ export async function GET(req: Request) {
       isOnline: u.status === 'online' && now - u.lastSeen < 12000,
     }));
 
-    // تنظيف الرسائل المؤقتة القديمة وإرسال الرسائل اللحظية للحاضرين فقط
-    liveMessages = liveMessages.filter((m: any) => now - m.timestamp < 25000);
+    // تفريغ الرسائل الأقدم من 20 ثانية تلقائياً لتحمل الضغط العالي
+    liveMessages = liveMessages.filter((m: any) => now - m.timestamp < 20000);
     global.liveMessages = liveMessages;
     const recentMessages = liveMessages.filter((m: any) => m.timestamp > since);
 
