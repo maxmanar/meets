@@ -1838,4 +1838,3 @@ export default function WhatApp() {
     </div>
   );
 }
-```
