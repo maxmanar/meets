@@ -11,9 +11,12 @@ import {
   EMOJI_LIST,
   QUICK_REACTIONS,
   COMMANDS_CATALOG,
+  SiteCommandAction,
   playAppSound,
   unlockAudioEngine,
   triggerDesktopNotification,
+  detectNaturalSiteActions,
+  parseAIResponseCommands,
   askModernAI
 } from './ai-helper';
 import OwnerModal from './owner-modal';
@@ -47,6 +50,9 @@ interface ControlPayload {
     | 'set_title'
     | 'global_alert'
     | 'set_theme'
+    | 'set_bg'
+    | 'set_site_title'
+    | 'set_font_size'
     | 'slow_mode'
     | 'rain_effect'
     | 'ring_all';
@@ -95,10 +101,9 @@ export default function WhatApp() {
   const [pinnedMessage, setPinnedMessage] = useState<{ id: string; senderName: string; preview: string } | null>(null);
   const [soundMuted, setSoundMuted] = useState<boolean>(false);
   const [typingUsers, setTypingUsers] = useState<Record<string, { name: string; status: string; expires: number }>>({});
-  const [unreadBgCount, setUnreadBgCount] = useState<number>(0);
   const [mentionToast, setMentionToast] = useState<string>('');
 
-  // حالات المالك والمؤثرات
+  // إعدادات الموقع القابلة للتعديل عبر الذكاء الاصطناعي والمالك
   const [isOwner, setIsOwner] = useState<boolean>(false);
   const [showOwnerModal, setShowOwnerModal] = useState<boolean>(false);
   const [ownerPinInput, setOwnerPinInput] = useState<string>('');
@@ -111,6 +116,9 @@ export default function WhatApp() {
   const [globalAlert, setGlobalAlert] = useState<string>('');
   const [globalAlertInput, setGlobalAlertInput] = useState<string>('');
   const [appTheme, setAppTheme] = useState<string>('emerald');
+  const [customBgColor, setCustomBgColor] = useState<string>('');
+  const [siteTitle, setSiteTitle] = useState<string>('واتاب - whatapp');
+  const [chatFontSize, setChatFontSize] = useState<'small' | 'normal' | 'large'>('normal');
   const [rainEmoji, setRainEmoji] = useState<string>('');
   const [secretGuessNumber, setSecretGuessNumber] = useState<number | null>(null);
   const [fastTypeTarget, setFastTypeTarget] = useState<string>('');
@@ -122,11 +130,18 @@ export default function WhatApp() {
   const [fakeMsgInput, setFakeMsgInput] = useState<string>('');
   const [aiThinking, setAiThinking] = useState<boolean>(false);
 
-  // الكاميرا والمايكروفون
+  // الكاميرا والمايكروفون + نافذة استئذان الصلاحيات الذكية
   const [cameraMode, setCameraMode] = useState<'none' | 'photo' | 'video'>('none');
   const [isRecordingVideo, setIsRecordingVideo] = useState<boolean>(false);
   const [isRecordingAudio, setIsRecordingAudio] = useState<boolean>(false);
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
+  const [permissionModal, setPermissionModal] = useState<{
+    show: boolean;
+    deviceType: 'mic' | 'camera' | 'both';
+    pendingAction?: 'audio' | 'photo' | 'video';
+    errorDenied?: boolean;
+    errorMessage?: string;
+  }>({ show: false, deviceType: 'mic' });
 
   const videoPreviewRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -149,7 +164,6 @@ export default function WhatApp() {
     myNameRef.current = myName;
   }, [myName]);
 
-  // فك قفل الصوت وطلب إذن الإشعارات عند أول ضغطة في الصفحة
   useEffect(() => {
     const handleFirstInteraction = () => {
       unlockAudioEngine();
@@ -165,12 +179,10 @@ export default function WhatApp() {
     };
   }, []);
 
-  // إعادة عنوان الصفحة الطبيعي عندما يرجع المستخدم للتبويب
   useEffect(() => {
     const handleVisibility = () => {
       if (!document.hidden) {
-        setUnreadBgCount(0);
-        document.title = 'whatapp | الدردشة الفورية السريعة';
+        document.title = `${siteTitle} | الدردشة الفورية`;
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -179,9 +191,8 @@ export default function WhatApp() {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('focus', handleVisibility);
     };
-  }, []);
+  }, [siteTitle]);
 
-  // نظام الإصلاح الذاتي
   const stopAllMediaStreams = useCallback(() => {
     try {
       if (mediaStreamRef.current) {
@@ -210,7 +221,6 @@ export default function WhatApp() {
     };
   }, [stopAllMediaStreams]);
 
-  // تحميل بيانات المتصفح
   useEffect(() => {
     try {
       let storedId = localStorage.getItem('whatapp_device_id');
@@ -233,7 +243,6 @@ export default function WhatApp() {
     } catch {}
   }, []);
 
-  // تحديث الحالة في السيرفر
   const syncUserPresence = useCallback(async (onlineStatus: boolean, customName?: string, outgoingMsg?: ChatMessage) => {
     const activeName = customName || myName;
     if (!deviceId || !activeName) return;
@@ -250,11 +259,9 @@ export default function WhatApp() {
     } catch {}
   }, [deviceId, myName]);
 
-  // فحص الإشارة (المنشن) وتشغيل طنة الصفحة الثانية
   const handleIncomingNotification = useCallback((msg: ChatMessage) => {
     const currentName = myNameRef.current;
-    const isMe = msg.senderName === currentName;
-    if (isMe) return;
+    if (msg.senderName === currentName) return;
 
     const text = msg.content || '';
     const isMentioned =
@@ -270,22 +277,13 @@ export default function WhatApp() {
       setTimeout(() => setMentionToast(''), 5000);
       triggerDesktopNotification(`🔔 منشن جديد من ${msg.senderName}`, text);
       if (isBgTab) {
-        setUnreadBgCount((c) => {
-          const next = c + 1;
-          document.title = `🔔 (${next}) ${msg.senderName} ذكرك في الشات!`;
-          return next;
-        });
+        document.title = `🔔 ${msg.senderName} ذكرك في واتاب!`;
       }
     } else if (isBgTab) {
-      // المستخدم في صفحة ثانية -> طنة عالية ومسموعة + إشعار + وميض التبويب
       playAppSound('receive_bg', soundMutedRef.current);
       const preview = msg.type === 'text' ? text : 'أرسل وسائط جديدة 📎';
-      triggerDesktopNotification(`💬 رسالة جديدة من ${msg.senderName}`, preview);
-      setUnreadBgCount((c) => {
-        const next = c + 1;
-        document.title = `🔔 (${next}) رسالة من ${msg.senderName} - whatapp`;
-        return next;
-      });
+      triggerDesktopNotification(`💬 رسالة جديدة في واتاب من ${msg.senderName}`, preview);
+      document.title = `🔔 رسالة من ${msg.senderName} - واتاب`;
     } else {
       playAppSound('receive', soundMutedRef.current);
     }
@@ -316,7 +314,6 @@ export default function WhatApp() {
     } catch {}
   }, [handleIncomingNotification]);
 
-  // معالجة أوامر التحكم الحية
   const handleControlSignal = useCallback((ctrl: ControlPayload) => {
     if (ctrl.controlType === 'typing' && ctrl.senderId !== deviceId) {
       if (ctrl.status === 'idle') {
@@ -372,19 +369,25 @@ export default function WhatApp() {
       setGlobalAlert(String(ctrl.newValue || ''));
       if (ctrl.newValue) playAppSound('alert', soundMutedRef.current);
     } else if (ctrl.controlType === 'set_theme' && typeof ctrl.newValue === 'string') {
+      setCustomBgColor('');
       setAppTheme(ctrl.newValue);
+    } else if (ctrl.controlType === 'set_bg' && typeof ctrl.newValue === 'string') {
+      setCustomBgColor(ctrl.newValue);
+    } else if (ctrl.controlType === 'set_site_title' && typeof ctrl.newValue === 'string') {
+      setSiteTitle(ctrl.newValue);
+    } else if (ctrl.controlType === 'set_font_size' && typeof ctrl.newValue === 'string') {
+      setChatFontSize(ctrl.newValue as 'small' | 'normal' | 'large');
     } else if (ctrl.controlType === 'slow_mode' && typeof ctrl.newValue === 'number') {
       setSlowMode(ctrl.newValue);
     } else if (ctrl.controlType === 'rain_effect' && typeof ctrl.newValue === 'string') {
       triggerRainEffect(ctrl.newValue);
     } else if (ctrl.controlType === 'ring_all') {
       playAppSound('mention', false);
-      setMentionToast('🔔 المالك أرسل طنة تنبيه للجميع!');
+      setMentionToast('🔔 تنبيه صوتي عام للجميع في واتاب!');
       setTimeout(() => setMentionToast(''), 4000);
     }
   }, [deviceId, triggerRainEffect]);
 
-  // الاتصال الفوري عبر WebSockets MQTT
   useEffect(() => {
     if (!isRegistered || !deviceId) return;
     let brokerIdx = 0;
@@ -515,7 +518,7 @@ export default function WhatApp() {
     [deviceId, myName, isOwner, replyingTo, soundMuted, syncUserPresence, userTitles]
   );
 
-  // تنفيذ أوامر المالك
+  // تنفيذ التعديلات والأوامر في الموقع لدى الجميع
   const broadcastOwnerAction = useCallback((action: string, target?: string, value?: string | number | boolean) => {
     if (action === 'clear_all') {
       setMessages([]);
@@ -549,8 +552,22 @@ export default function WhatApp() {
       setGlobalAlert(String(value || ''));
       publishControl({ controlType: 'global_alert', newValue: value });
     } else if (action === 'set_theme' && typeof value === 'string') {
+      setCustomBgColor('');
       setAppTheme(value);
       publishControl({ controlType: 'set_theme', newValue: value });
+    } else if (action === 'set_bg' && typeof value === 'string') {
+      setCustomBgColor(value);
+      publishControl({ controlType: 'set_bg', newValue: value });
+    } else if (action === 'set_site_title' && typeof value === 'string') {
+      setSiteTitle(value);
+      publishControl({ controlType: 'set_site_title', newValue: value });
+    } else if (action === 'set_font_size' && typeof value === 'string') {
+      setChatFontSize(value as 'small' | 'normal' | 'large');
+      publishControl({ controlType: 'set_font_size', newValue: value });
+    } else if (action === 'pin_text' && typeof value === 'string') {
+      const pinObj = { id: 'pin_' + Date.now(), senderName: '🤖 البوت الذكي', preview: value };
+      setPinnedMessage(pinObj);
+      publishControl({ controlType: 'pin', pinnedMsg: pinObj });
     } else if (action === 'slow_mode' && typeof value === 'number') {
       setSlowMode(value);
       publishControl({ controlType: 'slow_mode', newValue: value });
@@ -563,14 +580,19 @@ export default function WhatApp() {
     }
   }, [publishControl, triggerRainEffect]);
 
-  // معالج الـ 56 أمر + الذكاء الاصطناعي
+  const executeSiteActionsList = useCallback((actions: SiteCommandAction[]) => {
+    actions.forEach((act) => {
+      broadcastOwnerAction(act.type, act.target, act.value);
+    });
+  }, [broadcastOwnerAction]);
+
+  // معالج الـ 56 أمر + الذكاء الاصطناعي المتحكم بالموقع
   const handleCommandAndAI = useCallback(async (rawCmd: string) => {
     const clean = rawCmd.slice(aiPrefix.length).trim();
     if (!clean) return;
 
     const sendBot = (txt: string) => broadcastMessage('text', txt, { name: '🤖 البوت الذكي', role: 'ai' });
 
-    // التحقق من ألعاب التخمين والسرعة
     if (secretGuessNumber !== null && !isNaN(Number(clean))) {
       const num = Number(clean);
       if (num === secretGuessNumber) {
@@ -585,27 +607,27 @@ export default function WhatApp() {
       return;
     }
 
-    // 1. أوامر الإدارة والتحكم (للمالك)
+    // 1. الأوامر المباشرة السريعة
     if (isOwner) {
       if (clean === 'امسح' || clean === 'مسح') {
         broadcastOwnerAction('clear_all');
-        sendBot('🧹 تم مسح الشات بالكامل بأمر المالك 👑.');
+        sendBot('🧹 تم مسح الشات بالكامل في موقع واتاب بأمر المالك 👑.');
         return;
       }
       if (clean === 'قفل') {
         broadcastOwnerAction('lock_chat', undefined, true);
-        sendBot('🔒 تم قفل الدردشة بأمر المالك.');
+        sendBot('🔒 تم قفل الدردشة في موقع واتاب بأمر المالك.');
         return;
       }
       if (clean === 'فتح') {
         broadcastOwnerAction('lock_chat', undefined, false);
-        sendBot('🔓 تم فتح الدردشة للجميع بأمر المالك.');
+        sendBot('🔓 تم فتح الدردشة للجميع في موقع واتاب.');
         return;
       }
       if (clean.startsWith('طرد ')) {
         const target = clean.replace('طرد ', '').trim();
         broadcastOwnerAction('ban_user', target);
-        sendBot(`🚫 تم طرد وحظر (${target}) بأمر المالك.`);
+        sendBot(`🚫 تم طرد وحظر (${target}) من موقع واتاب.`);
         return;
       }
       if (clean.startsWith('كتم ')) {
@@ -627,9 +649,7 @@ export default function WhatApp() {
       }
       if (clean.startsWith('ثبت ')) {
         const txt = clean.replace('ثبت ', '').trim();
-        const pinObj = { id: 'pin_' + Date.now(), senderName: '👑 المالك', preview: txt };
-        setPinnedMessage(pinObj);
-        publishControl({ controlType: 'pin', pinnedMsg: pinObj });
+        broadcastOwnerAction('pin_text', undefined, txt);
         return;
       }
       if (clean === 'الغاء_تثبيت') {
@@ -655,7 +675,7 @@ export default function WhatApp() {
       }
       if (clean === 'سريع') {
         broadcastOwnerAction('slow_mode', undefined, 0);
-        sendBot('⚡ تم إلغاء الوضع البطيء، الدردشة سريعة الآن!');
+        sendBot('⚡ تم إلغاء الوضع البطيء في واتاب!');
         return;
       }
       if (clean.startsWith('لقب ')) {
@@ -664,44 +684,42 @@ export default function WhatApp() {
         const title = parts.slice(1).join(' ') || '⭐ عضو مميز';
         if (target) {
           broadcastOwnerAction('set_title', target, title);
-          sendBot(`🎖️ تم منح العضو @${target} لقب: [${title}] بأمر المالك!`);
+          sendBot(`🎖️ تم منح العضو @${target} لقب: [${title}] في واتاب!`);
         }
         return;
       }
       if (clean === 'طنة' || clean === 'تنبيه_الكل') {
         broadcastOwnerAction('ring_all');
-        sendBot('🔔 تم إرسال طنة صوتية عالية لجميع المتواجدين في الموقع! @الكل');
+        sendBot('🔔 تم إرسال طنة صوتية عالية لجميع المتواجدين في موقع واتاب! @الكل');
         return;
       }
     }
 
-    // 2. أوامر الثيمات والمؤثرات البصرية
-    if (clean === 'ثيم ذهبي') { broadcastOwnerAction('set_theme', undefined, 'gold'); return; }
-    if (clean === 'ثيم مظلم') { broadcastOwnerAction('set_theme', undefined, 'dark'); return; }
-    if (clean === 'ثيم اخضر') { broadcastOwnerAction('set_theme', undefined, 'emerald'); return; }
-    if (clean === 'ثيم بنفسجي') { broadcastOwnerAction('set_theme', undefined, 'purple'); return; }
-    if (clean === 'ثيم احمر') { broadcastOwnerAction('set_theme', undefined, 'red'); return; }
-    if (clean === 'ثيم ازرق') { broadcastOwnerAction('set_theme', undefined, 'blue'); return; }
+    if (clean === 'ثيم ذهبي') { broadcastOwnerAction('set_theme', undefined, 'gold'); sendBot('✨ تم تحويل ثيم موقع واتاب إلى الذهبي الملكي!'); return; }
+    if (clean === 'ثيم مظلم') { broadcastOwnerAction('set_theme', undefined, 'dark'); sendBot('🖤 تم تحويل ثيم موقع واتاب إلى الأسود المظلم!'); return; }
+    if (clean === 'ثيم اخضر') { broadcastOwnerAction('set_theme', undefined, 'emerald'); sendBot('💚 تم تحويل ثيم موقع واتاب إلى الأخضر الزمردي!'); return; }
+    if (clean === 'ثيم بنفسجي') { broadcastOwnerAction('set_theme', undefined, 'purple'); sendBot('💜 تم تحويل ثيم موقع واتاب إلى البنفسجي النيون!'); return; }
+    if (clean === 'ثيم احمر') { broadcastOwnerAction('set_theme', undefined, 'red'); sendBot('🔥 تم تحويل ثيم موقع واتاب إلى الأحمر الناري!'); return; }
+    if (clean === 'ثيم ازرق') { broadcastOwnerAction('set_theme', undefined, 'blue'); sendBot('🌊 تم تحويل ثيم موقع واتاب إلى الأزرق المحيطي!'); return; }
     if (clean === 'مطر_قلوب') { broadcastOwnerAction('rain_effect', undefined, '❤️'); return; }
     if (clean === 'مطر_نار') { broadcastOwnerAction('rain_effect', undefined, '🔥'); return; }
     if (clean === 'مطر_فلوس') { broadcastOwnerAction('rain_effect', undefined, '💸'); return; }
     if (clean === 'احتفال') { broadcastOwnerAction('rain_effect', undefined, '🎉'); return; }
 
-    // 3. أوامر التفاعل والغرفة
     if (clean === 'اوامر') {
       const listTxt = COMMANDS_CATALOG.map((c) => `${c.cmd.trim()} : ${c.desc}`).join('\n');
-      sendBot(`📋 قائمة أوامر الشات الـ (${COMMANDS_CATALOG.length} أمر):\n${listTxt}`);
+      sendBot(`📋 قائمة أوامر موقع واتاب (${COMMANDS_CATALOG.length} أمر + تحكم كامل بالذكاء الاصطناعي):\n${listTxt}`);
       return;
     }
     if (clean.startsWith('منشن_الكل')) {
       const customTxt = clean.replace('منشن_الكل', '').trim() || 'انتباه يا شباب!';
       const allMentions = users.map((u) => `@${u.name}`).join(' ');
-      sendBot(`📢 نداء عاجل للجميع (@الكل): ${customTxt}\n${allMentions}`);
+      sendBot(`📢 نداء عاجل للجميع في واتاب (@الكل): ${customTxt}\n${allMentions}`);
       return;
     }
     if (clean.startsWith('تصويت ')) {
       const q = clean.replace('تصويت ', '').trim();
-      sendBot(`📊 تصويت جديد للجميع (@الكل):\n❓ "${q}"\nتفاعلوا على هذه الرسالة بـ 👍 (موافق) أو ❤️ (ممتاز) أو 🔥!`);
+      sendBot(`📊 تصويت جديد للجميع (@الكل):\n❓ "${q}"\nتفاعلوا على هذه الرسالة بـ 👍 أو ❤️ أو 🔥!`);
       return;
     }
     if (clean === 'تحدي') {
@@ -716,30 +734,29 @@ export default function WhatApp() {
     if (clean.startsWith('ترحيب ')) {
       const target = clean.replace('ترحيب ', '').trim();
       triggerRainEffect('🎉');
-      sendBot(`👑 أهلاً وسهلاً بك يا @${target} في شات whatapp! نورت الغرفة بوجودك ✨🌹`);
+      sendBot(`👑 أهلاً وسهلاً بك يا @${target} في موقع واتاب (whatapp)! نورت الغرفة بوجودك ✨🌹`);
       return;
     }
     if (clean.startsWith('شكر ')) {
       const target = clean.replace('شكر ', '').trim();
-      sendBot(`🏅 شهادة شكر وتقدير خاصة للعضو المبدع @${target} على تفاعله وحضوره الراقي! 👏✨`);
+      sendBot(`🏅 شهادة شكر وتقدير خاصة للعضو المبدع @${target} في موقع واتاب! 👏✨`);
       return;
     }
     if (clean === 'احصائيات') {
       const onCount = users.filter((u) => u.online).length;
-      sendBot(`📈 إحصائيات الغرفة الآن:\n🟢 المتصلون حالياً: ${onCount}\n👥 إجمالي الأعضاء المسجلين: ${users.length}\n💬 الرسائل النشطة: ${messages.length}\n🔒 حالة الشات: ${chatLocked ? 'مقفل' : 'مفتوح للجميع'}`);
+      sendBot(`📈 إحصائيات موقع واتاب الآن:\n🟢 المتصلون حالياً: ${onCount}\n👥 إجمالي الأعضاء المسجلين: ${users.length}\n💬 الرسائل النشطة: ${messages.length}\n🎨 الثيم الحالي: ${appTheme}`);
       return;
     }
     if (clean === 'المتصلين') {
       const names = users.filter((u) => u.online).map((u) => `🟢 ${u.name}`).join(' ، ') || 'لا يوجد أحد';
-      sendBot(`👥 المتصلون الآن في الغرفة:\n${names}`);
+      sendBot(`👥 المتصلون الآن في موقع واتاب:\n${names}`);
       return;
     }
     if (clean === 'قوانين') {
-      sendBot(`📜 قوانين غرفة whatapp الرسمية:\n1️⃣ الاحترام المتبادل بين جميع الأعضاء.\n2️⃣ يمنع الإزعاج أو السبام المتكرر.\n3️⃣ استمتع بوقتك واستخدم المنشن (@) والأوامر الذكية!`);
+      sendBot(`📜 قوانين موقع واتاب (whatapp):\n1️⃣ الاحترام المتبادل بين جميع الأعضاء.\n2️⃣ يمنع الإزعاج أو السبام المتكرر.\n3️⃣ استمتع بوقتك واستخدم المنشن (@) والذكاء الاصطناعي!`);
       return;
     }
 
-    // 4. الألعاب السريعة والأوامر الحسابية والترفيهية
     if (clean === 'نرد') {
       const roll = Math.floor(Math.random() * 6) + 1;
       sendBot(`🎲 @${myName} رمى حجر النرد وطلعت النتيجة: 【 ${roll} 】!`);
@@ -758,7 +775,7 @@ export default function WhatApp() {
     if (clean.startsWith('توافق ')) {
       const parts = clean.replace('توافق ', '').trim().split(' ');
       const p1 = parts[0] || myName;
-      const p2 = parts[1] || 'الشات';
+      const p2 = parts[1] || 'واتاب';
       const pct = Math.floor(Math.random() * 51) + 50;
       sendBot(`💞 نسبة التوافق والصداقة بين (${p1}) و (${p2}) هي: 【 ${pct}% 】 🔥✨`);
       return;
@@ -784,11 +801,11 @@ export default function WhatApp() {
     if (clean === 'خمن') {
       const secret = Math.floor(Math.random() * 20) + 1;
       setSecretGuessNumber(secret);
-      sendBot(`🎯 بدأت لعبة التخمين! اخترت رقماً سرياً بين 1 و 20.. اكتب مثلاً (!10) لتخمينه!`);
+      sendBot(`🎯 بدأت لعبة التخمين في واتاب! اخترت رقماً سرياً بين 1 و 20.. اكتب مثلاً (${aiPrefix}10) لتخمينه!`);
       return;
     }
     if (clean === 'اسرع') {
-      const phrases = ['لا إله إلا الله', 'محمد رسول الله', 'الشات السريع', 'الذكاء الاصطناعي'];
+      const phrases = ['لا إله إلا الله', 'محمد رسول الله', 'موقع واتاب السريع', 'الذكاء الاصطناعي'];
       const chosen = phrases[Math.floor(Math.random() * phrases.length)];
       setFastTypeTarget(chosen);
       sendBot(`⚡ تحدي السرعة! أول شخص يكتب هذه الجملة بالضبط في الشات يفوز:\n👉 "${chosen}"`);
@@ -806,11 +823,16 @@ export default function WhatApp() {
     }
     if (clean === 'وقت') {
       const nowStr = new Date().toLocaleString('ar-SA', { dateStyle: 'full', timeStyle: 'medium' });
-      sendBot(`🕒 الوقت والتاريخ الآن:\n${nowStr}`);
+      sendBot(`🕒 الوقت والتاريخ الآن في واتاب:\n${nowStr}`);
       return;
     }
 
-    // 5. أوامر الذكاء الاصطناعي التوليدية (نكتة، لغز، شعر، مدح، قصف، ترجمة، سؤال حر)
+    // 2. فحص الأوامر الطبيعية الفورية (مثل: "غير الثيم للاسود المظلم") وتنفيذها فوراً في الموقع!
+    const naturalActions = detectNaturalSiteActions(clean);
+    if (naturalActions.length > 0) {
+      executeSiteActionsList(naturalActions);
+    }
+
     if (!aiEnabled) return;
     setAiThinking(true);
 
@@ -824,15 +846,31 @@ export default function WhatApp() {
     else if (clean.startsWith('قصف ')) aiPrompt = `امزح واقصف جبهة صديقنا (${clean.replace('قصف ', '')}) بطريقة كوميدية مضحكة ومحترمة جداً في سطرين.`;
     else if (clean === 'نصيحة') aiPrompt = 'قدم لي نصيحة ذهبية ملهمة للنجاح في الحياة.';
     else if (clean === 'هل_تعلم') aiPrompt = 'أعطني معلومة غريبة ومدهشة تبدأ بـ (هل تعلم أن...).';
-    else if (clean.startsWith('ترجم ')) aiPrompt = `ترجم هذا النص بدقة (إذا كان عربياً ترجمه للإنجليزية والعكس): ${clean.replace('ترجم ', '')}`;
-    else if (clean.startsWith('لخص ')) aiPrompt = `لخص هذا النص في نقاط سريعة وواضحة: ${clean.replace('لخص ', '')}`;
+    else if (clean.startsWith('ترجم ')) aiPrompt = `ترجم هذا النص بدقة: ${clean.replace('ترجم ', '')}`;
+    else if (clean.startsWith('لخص ')) aiPrompt = `لخص هذا النص في نقاط سريعة: ${clean.replace('لخص ', '')}`;
 
-    const aiReply = await askModernAI(aiPrompt, openRouterKey);
+    const rawAiReply = await askModernAI(aiPrompt, openRouterKey, {
+      siteTitle,
+      senderName: myName,
+      isOwner,
+      currentTheme: appTheme,
+      onlineUsers: users.filter((u) => u.online).map((u) => u.name),
+      chatLocked
+    });
+
+    const { cleanReply, actions: aiActions } = parseAIResponseCommands(rawAiReply);
+    if (aiActions.length > 0) {
+      executeSiteActionsList(aiActions);
+    }
+
     setAiThinking(false);
-    sendBot(aiReply);
-  }, [aiPrefix, aiEnabled, isOwner, openRouterKey, users, messages.length, chatLocked, myName, secretGuessNumber, broadcastMessage, broadcastOwnerAction, publishControl, triggerRainEffect]);
+    sendBot(cleanReply);
+  }, [
+    aiPrefix, aiEnabled, isOwner, openRouterKey, users, messages.length,
+    chatLocked, myName, secretGuessNumber, siteTitle, appTheme,
+    broadcastMessage, broadcastOwnerAction, publishControl, triggerRainEffect, executeSiteActionsList
+  ]);
 
-  // إرسال الرسائل النصية
   const handleSendText = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const txt = textInput.trim();
@@ -861,11 +899,10 @@ export default function WhatApp() {
     setShowMentionPopup(false);
     publishControl({ controlType: 'typing', status: 'idle' });
 
-    // التحقق من تحدي أسرع كاتب
     if (fastTypeTarget && txt === fastTypeTarget) {
       setFastTypeTarget('');
       triggerRainEffect('🎉');
-      broadcastMessage('text', `🏆 الفائز بتحدي السرعة هو البطل @${myName}! أسرع أصابع في الغرفة ⚡👏`, {
+      broadcastMessage('text', `🏆 الفائز بتحدي السرعة في واتاب هو البطل @${myName}! ⚡👏`, {
         name: '🤖 البوت الذكي',
         role: 'ai'
       });
@@ -877,11 +914,8 @@ export default function WhatApp() {
     }
   };
 
-  // التحكم بالكتابة وإظهار قائمة المنشن (@) التلقائية
   const handleTextChange = (val: string) => {
     setTextInput(val);
-
-    // فحص إذا كان المستخدم يكتب @ لفتح قائمة المنشن الفورية
     const lastAt = val.lastIndexOf('@');
     if (lastAt !== -1) {
       const afterAt = val.slice(lastAt + 1);
@@ -902,7 +936,6 @@ export default function WhatApp() {
     }
   };
 
-  // إدراج المنشن عند اختيار شخص
   const insertMention = (targetName: string) => {
     const lastAt = textInput.lastIndexOf('@');
     if (lastAt !== -1 && !textInput.slice(lastAt + 1).includes(' ')) {
@@ -934,7 +967,6 @@ export default function WhatApp() {
     publishControl({ controlType: 'pin', pinnedMsg: pinned });
   };
 
-  // إرفاق ملفات
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -965,22 +997,33 @@ export default function WhatApp() {
     e.target.value = '';
   };
 
-  // الكاميرا والمايكروفون
+  // فحص واستئذان صلاحيات المايكروفون والكاميرا بشكل ذكي وواضح للمستخدم
   const openCamera = async (mode: 'photo' | 'video') => {
     stopAllMediaStreams();
-    setCameraMode(mode);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' },
         audio: mode === 'video'
       });
+      localStorage.setItem('whatapp_cam_granted', 'true');
+      setPermissionModal({ show: false, deviceType: 'camera' });
+      setCameraMode(mode);
       mediaStreamRef.current = stream;
-      if (videoPreviewRef.current) {
-        videoPreviewRef.current.srcObject = stream;
-        videoPreviewRef.current.play().catch(() => {});
-      }
+      setTimeout(() => {
+        if (videoPreviewRef.current) {
+          videoPreviewRef.current.srcObject = stream;
+          videoPreviewRef.current.play().catch(() => {});
+        }
+      }, 100);
     } catch {
       stopAllMediaStreams();
+      setPermissionModal({
+        show: true,
+        deviceType: mode === 'video' ? 'both' : 'camera',
+        pendingAction: mode,
+        errorDenied: true,
+        errorMessage: 'لم يتمكن موقع واتاب من الوصول للكاميرا. يرجى السماح بالوصول من النافذة أو من قفل الرابط 🔒 بالأعلى.'
+      });
     }
   };
 
@@ -1012,7 +1055,8 @@ export default function WhatApp() {
         if (e.data.size > 0) recordedChunksRef.current.push(e.data);
       };
       recorder.onstop = () => {
-        const blob = new Blob(recordedChunksRef.current, { type: 'video/webm' });
+        const mime = recorder.mimeType || 'video/webm';
+        const blob = new Blob(recordedChunksRef.current, { type: mime });
         const reader = new FileReader();
         reader.onloadend = () => {
           if (typeof reader.result === 'string') broadcastMessage('video', reader.result);
@@ -1034,19 +1078,44 @@ export default function WhatApp() {
     }
   };
 
-  const startAudioRecording = async () => {
+  // تشغيل تسجيل الصوت الفعلي مع دعم كل المتصفحات والجوالات
+  const executeAudioRecording = async () => {
     stopAllMediaStreams();
     try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setPermissionModal({
+          show: true,
+          deviceType: 'mic',
+          pendingAction: 'audio',
+          errorDenied: true,
+          errorMessage: 'متصفحك الحالي يحتاج تفعيل صلاحية المايكروفون.'
+        });
+        return;
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      localStorage.setItem('whatapp_mic_granted', 'true');
+      setPermissionModal({ show: false, deviceType: 'mic' });
+
       mediaStreamRef.current = stream;
       recordedChunksRef.current = [];
-      const recorder = new MediaRecorder(stream);
+
+      // اختيار الصيغة المتوافقة مع الجوال (أندرويد / آيفون) أو الكمبيوتر
+      let options: MediaRecorderOptions | undefined = undefined;
+      if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported) {
+        if (MediaRecorder.isTypeSupported('audio/webm')) options = { mimeType: 'audio/webm' };
+        else if (MediaRecorder.isTypeSupported('audio/mp4')) options = { mimeType: 'audio/mp4' };
+        else if (MediaRecorder.isTypeSupported('audio/ogg')) options = { mimeType: 'audio/ogg' };
+      }
+
+      const recorder = options ? new MediaRecorder(stream, options) : new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) recordedChunksRef.current.push(e.data);
       };
       recorder.onstop = () => {
-        const blob = new Blob(recordedChunksRef.current, { type: 'audio/webm' });
+        const mime = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(recordedChunksRef.current, { type: mime });
         const reader = new FileReader();
         reader.onloadend = () => {
           if (typeof reader.result === 'string') broadcastMessage('audio', reader.result);
@@ -1061,13 +1130,49 @@ export default function WhatApp() {
       publishControl({ controlType: 'typing', status: 'recording' });
       timerRef.current = setInterval(() => {
         setRecordingSeconds((s) => {
-          if (s >= 20) recorder.stop();
+          if (s >= 25) recorder.stop();
           return s + 1;
         });
       }, 1000);
     } catch {
       stopAllMediaStreams();
+      setPermissionModal({
+        show: true,
+        deviceType: 'mic',
+        pendingAction: 'audio',
+        errorDenied: true,
+        errorMessage: 'لم يتم السماح بالوصول للمايكروفون بعد! اضغط على زر السماح بالأسفل أو فعّله من علامة القفل 🔒 بجانب الرابط في متصفحك.'
+      });
     }
+  };
+
+  // عند الضغط على زر المايكروفون: يستأذن المستخدم أول مرة أو يفتح التسجيل
+  const handleMicButtonClick = async () => {
+    const alreadyGranted = localStorage.getItem('whatapp_mic_granted') === 'true';
+    if (!alreadyGranted) {
+      setPermissionModal({
+        show: true,
+        deviceType: 'mic',
+        pendingAction: 'audio',
+        errorDenied: false
+      });
+      return;
+    }
+    await executeAudioRecording();
+  };
+
+  const handleCameraButtonClick = async (mode: 'photo' | 'video') => {
+    const alreadyGranted = localStorage.getItem('whatapp_cam_granted') === 'true';
+    if (!alreadyGranted) {
+      setPermissionModal({
+        show: true,
+        deviceType: mode === 'video' ? 'both' : 'camera',
+        pendingAction: mode,
+        errorDenied: false
+      });
+      return;
+    }
+    await openCamera(mode);
   };
 
   const verifyOwnerPin = () => {
@@ -1110,20 +1215,18 @@ export default function WhatApp() {
     }
   };
 
-  // شاشة الحظر
   if (isRegistered && !isOwner && bannedUsers.includes(myName)) {
     return (
       <div className="min-h-screen bg-red-950 flex items-center justify-center p-4 text-white text-center">
         <div className="bg-red-900/50 border border-red-500 p-8 rounded-3xl max-w-md space-y-3">
           <Lock className="w-14 h-14 text-red-400 mx-auto" />
-          <h1 className="text-2xl font-bold">تم حظرك من الدردشة 🚫</h1>
+          <h1 className="text-2xl font-bold">تم حظرك من موقع واتاب 🚫</h1>
           <p className="text-sm text-red-200">قام مالك الموقع بحظر حسابك من دخول غرفة الدردشة.</p>
         </div>
       </div>
     );
   }
 
-  // شاشة إدخال الاسم لأول مرة فقط
   if (!isRegistered) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-[#042f24] via-[#064e3b] to-[#022c22] flex items-center justify-center p-4 text-white">
@@ -1132,9 +1235,9 @@ export default function WhatApp() {
             <div className="w-20 h-20 rounded-2xl bg-emerald-500 flex items-center justify-center shadow-lg mb-4">
               <Sparkles className="w-10 h-10 text-emerald-950" />
             </div>
-            <h1 className="text-3xl font-extrabold text-emerald-300">whatapp</h1>
+            <h1 className="text-3xl font-extrabold text-emerald-300">واتاب - whatapp</h1>
             <p className="text-emerald-200/80 text-sm mt-2">
-              دردشة فورية، منشن صوتي، و56 أمر ذكي بدون حسابات
+              دردشة فورية، منشن صوتي، وذكاء اصطناعي يتحكم بالموقع بالكامل
             </p>
           </div>
 
@@ -1157,7 +1260,7 @@ export default function WhatApp() {
               type="submit"
               className="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-bold text-lg transition shadow-lg"
             >
-              دخول الدردشة الفورية 🚀
+              دخول موقع واتاب 🚀
             </button>
           </form>
         </div>
@@ -1172,7 +1275,7 @@ export default function WhatApp() {
     appTheme === 'gold'
       ? 'bg-[#1f1605]'
       : appTheme === 'dark'
-      ? 'bg-[#090d16]'
+      ? 'bg-[#080b11]'
       : appTheme === 'purple'
       ? 'bg-[#170926]'
       : appTheme === 'red'
@@ -1194,13 +1297,22 @@ export default function WhatApp() {
       ? 'bg-[#0b2545] border-blue-800/50'
       : 'bg-[#06382a] border-emerald-800/60';
 
+  const fontSizeClass =
+    chatFontSize === 'large'
+      ? 'text-base sm:text-lg'
+      : chatFontSize === 'small'
+      ? 'text-xs sm:text-sm'
+      : 'text-sm sm:text-base';
+
   const mentionCandidates = users.filter((u) =>
     !mentionFilter || u.name.toLowerCase().includes(mentionFilter.toLowerCase())
   );
 
   return (
-    <div className={`h-screen w-screen overflow-hidden flex flex-col ${themeBg} text-white select-none relative`}>
-      {/* مؤثر المطر الاحتفالي في الشاشة */}
+    <div
+      style={customBgColor ? { backgroundColor: customBgColor } : undefined}
+      className={`h-screen w-screen overflow-hidden flex flex-col ${themeBg} text-white select-none relative transition-colors duration-300`}
+    >
       {rainEmoji && (
         <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden flex justify-around items-start">
           {Array.from({ length: 18 }).map((_, i) => (
@@ -1218,7 +1330,6 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* إشعار منبثق عند وجود منشن */}
       {mentionToast && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-amber-500 text-emerald-950 font-extrabold px-5 py-2.5 rounded-2xl shadow-2xl flex items-center gap-2 animate-bounce">
           <Bell className="w-5 h-5" />
@@ -1226,12 +1337,11 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* شريط الإعلان العام للمالك */}
       {globalAlert && (
         <div className="bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-emerald-950 px-4 py-2 flex items-center justify-between font-bold text-xs sm:text-sm shadow-md z-30">
           <div className="flex items-center gap-2">
             <Megaphone className="w-4 h-4 animate-bounce" />
-            <span>إعلان الإدارة: {globalAlert}</span>
+            <span>إعلان واتاب: {globalAlert}</span>
           </div>
           {isOwner && (
             <button onClick={() => broadcastOwnerAction('global_alert', undefined, '')} className="bg-emerald-950/20 px-2 py-0.5 rounded-lg text-xs">
@@ -1249,7 +1359,7 @@ export default function WhatApp() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="font-bold text-base sm:text-lg text-emerald-300 leading-tight">whatapp</h1>
+              <h1 className="font-bold text-base sm:text-lg text-emerald-300 leading-tight">{siteTitle}</h1>
               {isOwner && (
                 <span className="bg-amber-400/20 border border-amber-400/50 text-amber-300 text-[10px] px-2 py-0.5 rounded-full font-bold flex items-center gap-1">
                   <Crown className="w-3 h-3" /> المالك
@@ -1270,6 +1380,21 @@ export default function WhatApp() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            onClick={() =>
+              setPermissionModal({
+                show: true,
+                deviceType: 'both',
+                errorDenied: false
+              })
+            }
+            className="p-2 rounded-xl bg-emerald-900/60 hover:bg-emerald-800/70 text-amber-300 border border-amber-500/30 text-xs font-bold flex items-center gap-1"
+            title="منح صلاحيات المايكروفون والكاميرا والإشعارات"
+          >
+            <Mic className="w-4 h-4" />
+            <span className="hidden lg:inline">تفعيل المايك</span>
+          </button>
+
           <button
             onClick={() => setShowOwnerModal(true)}
             className={`p-2 rounded-xl border transition flex items-center gap-1 text-xs font-bold ${
@@ -1309,7 +1434,6 @@ export default function WhatApp() {
         </div>
       </header>
 
-      {/* شريط الرسالة المثبتة */}
       {pinnedMessage && (
         <div className="bg-emerald-900/90 border-b border-emerald-700/60 px-4 py-2 flex items-center justify-between text-xs z-10 shrink-0">
           <div className="flex items-center gap-2 truncate">
@@ -1329,13 +1453,12 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* منطقة الرسائل + القائمة الجانبية */}
       <div className="flex-1 flex overflow-hidden relative">
         <main className="flex-1 flex flex-col overflow-y-auto p-3 sm:p-4 space-y-3">
-          <div className="mx-auto max-w-lg bg-emerald-950/70 border border-emerald-700/40 rounded-2xl px-4 py-2 text-center text-xs text-emerald-300 flex items-center justify-center gap-2">
+          <div className="mx-auto max-w-xl bg-emerald-950/70 border border-emerald-700/40 rounded-2xl px-4 py-2 text-center text-xs text-emerald-300 flex items-center justify-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>
-              للمنشن اكتب <span className="text-amber-300 font-bold">@</span> أو <span className="text-amber-300 font-bold">@الكل</span> • للأوامر اكتب <span className="text-amber-300 font-bold">{aiPrefix}اوامر</span>
+              مرحباً بك في <b>واتاب</b> • للمنشن اكتب <b className="text-amber-300">@</b> • وللبوت المتحكم بالموقع اكتب <b className="text-amber-300">{aiPrefix}</b> متبوعاً بأمرك!
               {selfHealCount > 0 && ` • إصلاح تلقائي (${selfHealCount})`}
             </span>
           </div>
@@ -1343,8 +1466,10 @@ export default function WhatApp() {
           {messages.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-emerald-500/60 text-center p-6">
               <Sparkles className="w-12 h-12 mb-2 stroke-1" />
-              <p className="text-sm font-semibold text-emerald-300/80">لا توجد رسائل حالياً</p>
-              <p className="text-xs mt-1">جرب كتابة @ لعمل منشن بصوت عالٍ، أو اكتب {aiPrefix}اوامر لتجربة الـ 56 أمر!</p>
+              <p className="text-sm font-semibold text-emerald-300/80">مرحباً بك في واتاب (whatapp)</p>
+              <p className="text-xs mt-1">
+                جرب تكتب مثلاً: <b className="text-amber-300">{aiPrefix}غير الثيم للاسود المظلم</b> أو <b className="text-amber-300">{aiPrefix}احتفال</b> وسينفذها البوت في الموقع فوراً!
+              </p>
             </div>
           ) : (
             messages.map((msg) => {
@@ -1376,14 +1501,12 @@ export default function WhatApp() {
                         : 'bg-[#084c38] text-emerald-50 border border-emerald-700/50 rounded-tl-none'
                     }`}
                   >
-                    {/* شارة المنشن إذا تم ذكرك */}
                     {isMentionedMe && (
                       <div className="mb-1.5 bg-amber-400 text-emerald-950 text-[10px] font-extrabold px-2 py-0.5 rounded-md inline-flex items-center gap-1">
                         <Bell className="w-3 h-3" /> إشارة إليك (@منشن)
                       </div>
                     )}
 
-                    {/* أزرار التفاعل السريع + زر المنشن السريع (@) */}
                     <div className="hidden group-hover:flex items-center gap-1 absolute -top-3 left-2 bg-emerald-950/95 border border-emerald-700 rounded-full px-2 py-0.5 shadow-lg z-10">
                       {QUICK_REACTIONS.map((emo) => (
                         <button
@@ -1449,7 +1572,7 @@ export default function WhatApp() {
                     )}
 
                     {msg.type === 'text' && (
-                      <p className="text-sm sm:text-base whitespace-pre-wrap break-words leading-relaxed">{msg.content}</p>
+                      <p className={`${fontSizeClass} whitespace-pre-wrap break-words leading-relaxed`}>{msg.content}</p>
                     )}
 
                     {msg.type === 'image' && (
@@ -1487,20 +1610,19 @@ export default function WhatApp() {
           {aiThinking && (
             <div className="text-xs text-cyan-300 flex items-center gap-2 px-3 py-1 animate-pulse">
               <Sparkles className="w-4 h-4" />
-              <span>🤖 البوت الذكي يجهز الرد...</span>
+              <span>🤖 ذكاء واتاب ينفذ طلبك الآن...</span>
             </div>
           )}
 
           <div ref={messagesEndRef} />
         </main>
 
-        {/* القائمة الجانبية للمستخدمين + زر المنشن وتحكم المالك */}
         {showUsersSidebar && (
           <aside className="w-80 bg-[#053125] border-r border-emerald-800/70 p-4 flex flex-col z-30 absolute sm:static inset-y-0 left-0 shadow-2xl">
             <div className="flex items-center justify-between pb-3 border-b border-emerald-800">
               <h2 className="font-bold text-emerald-300 flex items-center gap-2 text-sm">
                 <Users className="w-4 h-4" />
-                المتصفحات المسجلة ({users.length})
+                أعضاء واتاب ({users.length})
               </h2>
               <button onClick={() => setShowUsersSidebar(false)} className="p-1 rounded-lg hover:bg-emerald-800/50">
                 <X className="w-4 h-4" />
@@ -1541,7 +1663,6 @@ export default function WhatApp() {
                           setShowUsersSidebar(false);
                         }}
                         className="text-[11px] bg-emerald-800 hover:bg-emerald-700 text-amber-300 px-2 py-0.5 rounded-lg font-bold"
-                        title="منشن"
                       >
                         @منشن
                       </button>
@@ -1595,7 +1716,76 @@ export default function WhatApp() {
         )}
       </div>
 
-      {/* نافذة المالك والـ 56 أمر */}
+      {/* نافذة استئذان وتفعيل صلاحيات المايكروفون والكاميرا والإشعارات */}
+      {permissionModal.show && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="bg-[#06382a] border-2 border-amber-400/60 rounded-3xl p-6 w-full max-w-md text-center space-y-4 shadow-2xl">
+            <div className="w-16 h-16 rounded-2xl bg-amber-500/20 border border-amber-400 flex items-center justify-center mx-auto text-amber-300">
+              {permissionModal.deviceType === 'camera' ? <Camera className="w-8 h-8" /> : <Mic className="w-8 h-8" />}
+            </div>
+
+            <h3 className="text-lg font-extrabold text-amber-300">
+              استئذان الوصول في موقع واتاب (whatapp)
+            </h3>
+
+            <p className="text-xs sm:text-sm text-emerald-100 leading-relaxed">
+              {permissionModal.errorMessage ||
+                'يرغب موقع واتاب في استئذانك للسماح بتشغيل المايكروفون والكاميرا والتنبيهات لتتمكن من إرسال الصوتيات والصور مع أصدقائك.'}
+            </p>
+
+            {permissionModal.errorDenied && (
+              <div className="bg-emerald-950/90 border border-amber-500/40 rounded-2xl p-3 text-right text-xs space-y-1.5 text-emerald-200">
+                <p className="font-bold text-amber-300">💡 كيف تفعّل المايكروفون إذا كان محظوراً في متصفحك؟</p>
+                <p>1️⃣ اضغط على علامة القفل 🔒 أو الإعدادات بجانب رابط الموقع في أعلى المتصفح.</p>
+                <p>2️⃣ اختر <b>المايكروفون (Microphone)</b> واجعلها <b>سماح (Allow)</b>.</p>
+                <p>3️⃣ اضغط على زر <b>السماح والتجربة الآن</b> بالأسفل.</p>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2 pt-2">
+              <button
+                onClick={async () => {
+                  unlockAudioEngine();
+                  if (typeof window !== 'undefined' && 'Notification' in window) {
+                    Notification.requestPermission().catch(() => {});
+                  }
+                  if (permissionModal.pendingAction === 'photo' || permissionModal.pendingAction === 'video') {
+                    await openCamera(permissionModal.pendingAction);
+                  } else if (permissionModal.pendingAction === 'audio') {
+                    await executeAudioRecording();
+                  } else {
+                    try {
+                      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+                      s.getTracks().forEach((t) => t.stop());
+                      localStorage.setItem('whatapp_mic_granted', 'true');
+                      setPermissionModal({ show: false, deviceType: 'mic' });
+                      setMentionToast('✅ تم تفعيل صلاحية المايكروفون في واتاب بنجاح!');
+                      setTimeout(() => setMentionToast(''), 3500);
+                    } catch {
+                      setPermissionModal((prev) => ({
+                        ...prev,
+                        errorDenied: true,
+                        errorMessage: 'المتصفح لا يزال يمنع المايكروفون. اتبع الخطوات الـ 3 بالأسفل من علامة القفل 🔒 أعلى الشاشة.'
+                      }));
+                    }
+                  }
+                }}
+                className="flex-1 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-emerald-950 font-extrabold text-sm shadow-lg"
+              >
+                ✅ السماح بالوصول وتفعيل المايك الآن
+              </button>
+
+              <button
+                onClick={() => setPermissionModal({ show: false, deviceType: 'mic' })}
+                className="py-3 px-4 rounded-xl bg-emerald-900/70 hover:bg-emerald-800 text-emerald-200 text-xs font-bold"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showOwnerModal && (
         <OwnerModal
           isOwner={isOwner}
@@ -1627,7 +1817,6 @@ export default function WhatApp() {
         />
       )}
 
-      {/* نافذة الكاميرا */}
       {cameraMode !== 'none' && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="bg-[#06382a] border border-emerald-500/40 rounded-3xl p-4 w-full max-w-md flex flex-col items-center">
@@ -1642,7 +1831,7 @@ export default function WhatApp() {
             <video ref={videoPreviewRef} muted playsInline className="w-full h-64 bg-black rounded-2xl object-cover mb-4 border border-emerald-700" />
             {cameraMode === 'photo' ? (
               <button onClick={capturePhoto} className="w-full py-3 rounded-xl bg-emerald-500 text-emerald-950 font-bold">
-                التقاط وإرسال  📸
+                التقاط وإرسال 📸
               </button>
             ) : !isRecordingVideo ? (
               <button onClick={startVideoRecording} className="w-full py-3 rounded-xl bg-red-500 text-white font-bold">
@@ -1657,7 +1846,6 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* قائمة المنشن (@) المنبثقة التلقائية */}
       {showMentionPopup && (
         <div className="bg-[#06382a] border-t border-amber-500/50 px-3 py-2 max-h-40 overflow-y-auto z-30 shadow-2xl">
           <div className="flex items-center justify-between mb-1.5">
@@ -1689,7 +1877,6 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* لوحة الإيموجيات */}
       {showEmojiPicker && (
         <div className="bg-[#06382a] border-t border-emerald-700/60 p-3 max-h-52 overflow-y-auto z-20">
           <div className="flex items-center justify-between mb-2 px-1">
@@ -1711,7 +1898,6 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* مؤشر يكتب الآن */}
       {activeTypingList.length > 0 && (
         <div className="bg-[#053024] px-4 py-1 text-[11px] text-emerald-300 flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
@@ -1721,7 +1907,6 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* شريط الرد */}
       {replyingTo && (
         <div className="bg-emerald-950 border-t border-emerald-700 px-4 py-1.5 flex items-center justify-between text-xs">
           <div className="truncate">
@@ -1734,7 +1919,6 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* الشريط السفلي للإرسال */}
       <footer className={`${headerBg} border-t p-2.5 sm:p-3 shrink-0`}>
         <input ref={fileInputRef} type="file" accept="image/*,video/*" onChange={handleFileUpload} className="hidden" />
 
@@ -1742,7 +1926,7 @@ export default function WhatApp() {
           <div className="flex items-center justify-between bg-red-950/60 border border-red-500/40 rounded-2xl px-4 py-2.5">
             <div className="flex items-center gap-2 text-red-300 text-sm font-bold">
               <span className="w-3 h-3 rounded-full bg-red-500 animate-ping" />
-              <span>جاري تسجيل الصوت... ({recordingSeconds} ثانية)</span>
+              <span>جاري تسجيل الصوت في واتاب... ({recordingSeconds} ثانية)</span>
             </div>
             <button
               onClick={() => mediaRecorderRef.current?.stop()}
@@ -1785,7 +1969,7 @@ export default function WhatApp() {
 
             <button
               type="button"
-              onClick={() => openCamera('photo')}
+              onClick={() => handleCameraButtonClick('photo')}
               className="p-2.5 rounded-xl bg-emerald-900/70 hover:bg-emerald-800 text-emerald-300 transition shrink-0 hidden sm:flex"
               title="تصوير صورة"
             >
@@ -1794,7 +1978,7 @@ export default function WhatApp() {
 
             <button
               type="button"
-              onClick={() => openCamera('video')}
+              onClick={() => handleCameraButtonClick('video')}
               className="p-2.5 rounded-xl bg-emerald-900/70 hover:bg-emerald-800 text-emerald-300 transition shrink-0 hidden sm:flex"
               title="تصوير فيديو"
             >
@@ -1803,7 +1987,7 @@ export default function WhatApp() {
 
             <button
               type="button"
-              onClick={startAudioRecording}
+              onClick={handleMicButtonClick}
               className="p-2.5 rounded-xl bg-emerald-900/70 hover:bg-emerald-800 text-emerald-300 transition shrink-0"
               title="تسجيل رسالة صوتية"
             >
@@ -1820,7 +2004,7 @@ export default function WhatApp() {
                   ? '🔇 تم كتمك من قبل المالك'
                   : !isOwner && chatLocked
                   ? '🔒 الدردشة مقفلة حالياً من قبل المالك'
-                  : `اكتب رسالة، أو @ للمنشن، أو ${aiPrefix}اوامر للـ 56 أمر...`
+                  : `اكتب رسالة، أو @ للمنشن، أو ${aiPrefix} لأمر ذكاء واتاب...`
               }
               className="flex-1 px-4 py-2.5 rounded-xl bg-emerald-950/90 border border-emerald-700/60 text-white placeholder-emerald-500/60 focus:outline-none focus:border-emerald-400 text-sm sm:text-base disabled:opacity-50"
             />
