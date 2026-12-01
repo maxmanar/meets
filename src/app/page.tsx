@@ -828,6 +828,6 @@
         }}
         onExecuteQuickCommand={(cmd) => executeCommand(cmd)}
       />
-    </div>
+          </div>
   );
 }
