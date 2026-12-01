@@ -328,7 +328,3 @@ export default function OwnerModal({
     </div>
   );
 }
-```
-
----
-
