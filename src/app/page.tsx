@@ -3,8 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import * as AI from './ai-helper';
 
-const SESSION_COOKIE = 'whatapp_browser_alive_v1';
-const SESSION_MSGS_KEY = 'whatapp_active_session_msgs_v1';
+const ADMIN_PIN = '123344';
 const STICKERS = ['❤️', '😂', '🔥', '👍', '👏', '🎉', '😍', '😎', '🌹', '✨', '🤝', '🫡'];
 
 const THEMES: Record<string, { name: string; pageBg: string; headerBg: string; chatBg: string; myMsg: string; otherMsg: string; barBg: string; inputBg: string; accent: string }> = {
@@ -35,12 +34,17 @@ export default function WhatApp() {
   const [isChatLocked, setIsChatLocked] = useState(false);
   const [pinnedMessage, setPinnedMessage] = useState('');
   const [emojiRain, setEmojiRain] = useState<string | null>(null);
-  const [isOwner, setIsOwner] = useState(false);
-  const [botPrefix] = useState('!');
+
+  // صلاحيات الأدمن وإدارة المستخدمين (رمز 123344)
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminPassInput, setAdminPassInput] = useState('');
+  const [mutedUsers, setMutedUsers] = useState<string[]>([]);
+  const [kickedUsers, setKickedUsers] = useState<string[]>([]);
+  const [targetUserInput, setTargetUserInput] = useState('');
+  const [newNameInput, setNewNameInput] = useState('');
   const [isAiTyping, setIsAiTyping] = useState(false);
 
   const [showOwnerModal, setShowOwnerModal] = useState(false);
-  const [ownerPassInput, setOwnerPassInput] = useState('');
   const [showPermsModal, setShowPermsModal] = useState(false);
   const [showSnapModal, setShowSnapModal] = useState(false);
   const [previewMedia, setPreviewMedia] = useState<{ url: string; type: string } | null>(null);
@@ -73,41 +77,26 @@ export default function WhatApp() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const seenIdsRef = useRef<Set<string>>(new Set());
+  const joinTimeRef = useRef<number>(Date.now());
 
+  // عدم تخزين أي رسائل في المتصفح نهائياً (تمسح فور الخروج أو التحديث)
   useEffect(() => {
+    joinTimeRef.current = Date.now();
+    try {
+      localStorage.removeItem('whatapp_active_session_msgs_v1');
+      localStorage.removeItem('whatapp_active_session_msgs_v2');
+      sessionStorage.clear();
+    } catch {}
     const savedName = localStorage.getItem('whatapp_username');
     if (savedName) setUsername(savedName);
-    if (localStorage.getItem('whatapp_is_owner') === 'true') setIsOwner(true);
-    const hasCookie = document.cookie.split(';').some((c) => c.trim().startsWith(`${SESSION_COOKIE}=`));
-    if (hasCookie) {
-      const saved = sessionStorage.getItem(SESSION_MSGS_KEY) || localStorage.getItem(SESSION_MSGS_KEY);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            setMessages(parsed);
-            parsed.forEach((m: any) => m?.id && seenIdsRef.current.add(m.id));
-          }
-        } catch {}
-      }
-    } else {
-      localStorage.removeItem(SESSION_MSGS_KEY);
-      sessionStorage.removeItem(SESSION_MSGS_KEY);
-      document.cookie = `${SESSION_COOKIE}=1; path=/; SameSite=Lax`;
-    }
+    if (localStorage.getItem('whatapp_admin_123344') === 'true') setIsAdmin(true);
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       setPermsStatus((p) => ({ ...p, notify: 'مفعل ✅' }));
     }
   }, []);
 
   useEffect(() => {
-    document.cookie = `${SESSION_COOKIE}=1; path=/; SameSite=Lax`;
-    try {
-      const recent = JSON.stringify(messages.slice(-70));
-      sessionStorage.setItem(SESSION_MSGS_KEY, recent);
-      localStorage.setItem(SESSION_MSGS_KEY, recent);
-    } catch {}
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [messages]);
 
   const requestCameraPerm = async () => {
@@ -131,7 +120,7 @@ export default function WhatApp() {
       return;
     }
     let mounted = true;
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: snapFacing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: snapFacing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false })
       .then((s) => {
         if (!mounted) { s.getTracks().forEach((t) => t.stop()); return; }
         snapStreamRef.current = s;
@@ -142,15 +131,16 @@ export default function WhatApp() {
   }, [showSnapModal, snapFacing]);
 
   const captureAndSendPhoto = () => {
+    if (mutedUsers.includes(username) && !isAdmin) return alert('🔇 أنت مكتوم من قِبل الإدارة');
     const v = snapVideoRef.current;
     if (!v || v.readyState < 2) return;
     const c = document.createElement('canvas');
-    c.width = v.videoWidth || 640; c.height = v.videoHeight || 480;
+    c.width = 480; c.height = 360;
     const ctx = c.getContext('2d');
     if (ctx) {
       if (snapFacing === 'user') { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
       ctx.drawImage(v, 0, 0, c.width, c.height);
-      emit({ type: 'CHAT', id: `${Date.now()}_snap`, sender: username, text: '📸 صورة بالكاميرا', replyTo, mediaUrl: c.toDataURL('image/jpeg', 0.82), mediaType: 'image', time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+      emit({ type: 'CHAT', sender: username, text: '📸 صورة بالكاميرا', replyTo, mediaUrl: c.toDataURL('image/webp', 0.65), mediaType: 'image', time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
       setReplyTo(null);
       setShowSnapModal(false);
     }
@@ -164,7 +154,7 @@ export default function WhatApp() {
 
     const createPeer = (target: string, initiator: boolean, stream: MediaStream) => {
       if (peersRef.current[target]) return peersRef.current[target];
-      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] });
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
       peersRef.current[target] = pc;
       stream.getTracks().forEach((t) => pc.addTrack(t, stream));
       pc.onicecandidate = (e) => { if (e.candidate) callMqttRef.current?.publish('whatapp_vercel_turbo_call_v6', JSON.stringify({ type: 'ICE', sender: username, target, candidate: e.candidate })); };
@@ -189,23 +179,23 @@ export default function WhatApp() {
       setPermsStatus((p) => ({ ...p, mic: 'مفعل ✅' }));
       setCallPeers([username]);
       const mqttMod = await import('mqtt');
-      const client = (mqttMod.default || mqttMod).connect('wss://broker.emqx.io:8084/mqtt');
+      const client = (mqttMod.default || mqttMod).connect('wss://broker.emqx.io:8084/mqtt', { reconnectPeriod: 4000 });
       callMqttRef.current = client;
       client.on('connect', () => {
         client.subscribe('whatapp_vercel_turbo_call_v6');
         client.publish('whatapp_vercel_turbo_call_v6', JSON.stringify({ type: 'JOIN', sender: username }));
       });
-      presenceTimer = setInterval(() => { if (client.connected) client.publish('whatapp_vercel_turbo_call_v6', JSON.stringify({ type: 'PRESENCE', sender: username })); }, 2000);
+      presenceTimer = setInterval(() => { if (client.connected) client.publish('whatapp_vercel_turbo_call_v6', JSON.stringify({ type: 'PRESENCE', sender: username })); }, 2500);
       frameTimer = setInterval(() => {
         const v = localVideoRef.current;
         if (!client.connected || !v || v.readyState < 2 || !localStreamRef.current?.getVideoTracks()[0]?.enabled) return;
-        if (!frameCanvasRef.current) { frameCanvasRef.current = document.createElement('canvas'); frameCanvasRef.current.width = 300; frameCanvasRef.current.height = 220; }
+        if (!frameCanvasRef.current) { frameCanvasRef.current = document.createElement('canvas'); frameCanvasRef.current.width = 280; frameCanvasRef.current.height = 210; }
         const ctx = frameCanvasRef.current.getContext('2d');
         if (ctx) {
-          ctx.drawImage(v, 0, 0, 300, 220);
-          client.publish('whatapp_vercel_turbo_call_v6', JSON.stringify({ type: 'CAM_FRAME', sender: username, frame: frameCanvasRef.current.toDataURL('image/webp', 0.5) }));
+          ctx.drawImage(v, 0, 0, 280, 210);
+          client.publish('whatapp_vercel_turbo_call_v6', JSON.stringify({ type: 'CAM_FRAME', sender: username, frame: frameCanvasRef.current.toDataURL('image/webp', 0.45) }));
         }
-      }, 90);
+      }, 100);
       client.on('message', async (_t: string, raw: Buffer) => {
         try {
           const d = JSON.parse(raw.toString());
@@ -272,10 +262,14 @@ export default function WhatApp() {
 
   const applyPayload = useCallback((d: any) => {
     if (!d) return;
-    if (d.type === 'CHAT') {
+    // تجاهل أي رسائل قديمة قبل دخول الموقع لضمان عدم استرجاع أي رسائل سابقة
+    if (d.ts && d.ts < joinTimeRef.current) return;
+    if (d.id) {
       if (seenIdsRef.current.has(d.id)) return;
       seenIdsRef.current.add(d.id);
-      setMessages((p) => [...p, d]);
+    }
+    if (d.type === 'CHAT') {
+      setMessages((p) => [...p.slice(-50), d]);
       if (d.sender !== username) {
         const mentioned = d.text && (d.text.includes(`@${username}`) || d.text.includes('@الكل'));
         if (mentioned || (typeof document !== 'undefined' && document.hidden)) {
@@ -289,7 +283,20 @@ export default function WhatApp() {
     } else if (d.type === 'DELETE_MSG') {
       setMessages((p) => p.filter((m) => m.id !== d.msgId));
     } else if (d.type === 'CLEAR') {
-      setMessages([]); sessionStorage.removeItem(SESSION_MSGS_KEY); localStorage.removeItem(SESSION_MSGS_KEY);
+      setMessages([]);
+    } else if (d.type === 'MUTE_USER' && d.target) {
+      setMutedUsers((p) => (d.muted ? (p.includes(d.target) ? p : [...p, d.target]) : p.filter((u) => u !== d.target)));
+    } else if (d.type === 'KICK_USER' && d.target) {
+      setKickedUsers((p) => (d.kicked ? (p.includes(d.target) ? p : [...p, d.target]) : p.filter((u) => u !== d.target)));
+      if (d.target === username && d.kicked) setInCall(false);
+    } else if (d.type === 'RENAME_USER' && d.target && d.newName) {
+      const cleanNew = d.newName.trim();
+      if (username === d.target) {
+        setUsername(cleanNew);
+        localStorage.setItem('whatapp_username', cleanNew);
+      }
+      setOnlineUsers((p) => p.map((u) => (u === d.target ? cleanNew : u)));
+      setMessages((p) => p.map((m) => (m.sender === d.target ? { ...m, sender: cleanNew } : m)));
     } else if (d.type === 'THEME' && THEMES[d.value]) { setTheme(d.value); setCustomBg(''); }
     else if (d.type === 'BG_COLOR') setCustomBg(d.value || '');
     else if (d.type === 'TITLE') setRoomTitle(d.value || 'واتاب');
@@ -299,17 +306,20 @@ export default function WhatApp() {
     else if (d.type === 'RAIN') { setEmojiRain(d.value || '💚'); setTimeout(() => setEmojiRain(null), 4000); }
   }, [username]);
 
-  const emit = useCallback((payload: any) => {
+  const emit = useCallback((rawPayload: any) => {
+    const payload = { ...rawPayload, id: rawPayload.id || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, ts: Date.now() };
     applyPayload(payload);
     if (mqttClientRef.current?.connected) mqttClientRef.current.publish('whatapp_vercel_turbo_room_v6', JSON.stringify(payload));
-    fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, action: 'message', payload }) }).catch(() => {});
+    if (!payload.mediaUrl) {
+      fetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, action: 'message', payload }) }).catch(() => {});
+    }
   }, [applyPayload, username]);
 
   useEffect(() => {
     if (!username) return;
     let client: any;
     import('mqtt').then((m) => {
-      client = (m.default || m).connect('wss://broker.emqx.io:8084/mqtt');
+      client = (m.default || m).connect('wss://broker.emqx.io:8084/mqtt', { reconnectPeriod: 4000 });
       mqttClientRef.current = client;
       client.on('connect', () => { setIsConnected(true); client.subscribe('whatapp_vercel_turbo_room_v6'); });
       client.on('message', (_t: string, buf: Buffer) => { try { applyPayload(JSON.parse(buf.toString())); } catch {} });
@@ -323,14 +333,40 @@ export default function WhatApp() {
       } catch {}
     };
     sync();
-    const t = setInterval(sync, 3500);
+    const t = setInterval(sync, 4000);
     return () => { clearInterval(t); client?.end(true); };
   }, [username, applyPayload]);
 
-  const executeSiteControl = useCallback((text: string): string | null => {
+  // أوامر الأدمن والـ AI (بريفكس # للأدمن فقط)
+  const executeAdminControl = useCallback((text: string): string | null => {
     const s = text.trim();
+    const renameMatch = s.match(/^(?:غير اسم|تغيير اسم)\s+(.+?)\s+(?:الى|إلى)\s+(.+)$/);
+    if (renameMatch) {
+      emit({ type: 'RENAME_USER', target: renameMatch[1].trim(), newName: renameMatch[2].trim() });
+      return `✏️ تم تغيير اسم "${renameMatch[1].trim()}" إلى "${renameMatch[2].trim()}"!`;
+    }
+    const muteMatch = s.match(/^(?:كتم|اسكت|إسكات|اسكات)\s+(.+)$/);
+    if (muteMatch) {
+      emit({ type: 'MUTE_USER', target: muteMatch[1].trim(), muted: true });
+      return `🔇 تم إسكات المستخدم "${muteMatch[1].trim()}"!`;
+    }
+    const unmuteMatch = s.match(/^(?:فك كتم|فك الكتم|تكلم|الغاء كتم)\s+(.+)$/);
+    if (unmuteMatch) {
+      emit({ type: 'MUTE_USER', target: unmuteMatch[1].trim(), muted: false });
+      return `🔊 تم فك الكتم عن "${unmuteMatch[1].trim()}"!`;
+    }
+    const kickMatch = s.match(/^(?:طرد|اطرد|باند)\s+(.+)$/);
+    if (kickMatch) {
+      emit({ type: 'KICK_USER', target: kickMatch[1].trim(), kicked: true });
+      return `🚫 تم طرد "${kickMatch[1].trim()}" من الموقع!`;
+    }
+    const unkickMatch = s.match(/^(?:عفو|فك طرد|ارجاع)\s+(.+)$/);
+    if (unkickMatch) {
+      emit({ type: 'KICK_USER', target: unkickMatch[1].trim(), kicked: false });
+      return `✅ تم إلغاء طرد "${unkickMatch[1].trim()}"!`;
+    }
     if (/^(مسح|تنظيف|احذف الرسائل)/.test(s)) { emit({ type: 'CLEAR' }); return '🧹 تم مسح الشات!'; }
-    if (/^(قفل|اقفل الشات)/.test(s)) { emit({ type: 'LOCK', value: true }); return '🔒 تم قفل الشات!'; }
+    if (/^(قفل|اقفل الشات|سكر الشات)/.test(s)) { emit({ type: 'LOCK', value: true }); return '🔒 تم قفل الشات!'; }
     if (/^(فتح|افتح الشات)/.test(s)) { emit({ type: 'LOCK', value: false }); return '🔓 تم فتح الشات!'; }
     if (/(ثيم|لون|خلفية)/.test(s)) {
       if (/(اصلي|أصلي|كلاسيك)/.test(s)) { emit({ type: 'THEME', value: 'classic' }); return '💚 تم تفعيل شكل واتاب الأصلي!'; }
@@ -347,52 +383,60 @@ export default function WhatApp() {
     const text = (customSticker ?? inputText).trim();
     if (!text) return;
     if (!customSticker) setInputText('');
+
+    if (text === `/admin ${ADMIN_PIN}` || text === `/owner ${ADMIN_PIN}`) {
+      setIsAdmin(true);
+      localStorage.setItem('whatapp_admin_123344', 'true');
+      setShowOwnerModal(true);
+      return;
+    }
+
+    if (kickedUsers.includes(username) && !isAdmin) return;
+    if (mutedUsers.includes(username) && !isAdmin) {
+      alert('🔇 لقد تم إسكاتك من قِبل الإدارة ولا يمكنك إرسال رسائل.');
+      return;
+    }
+    if (isChatLocked && !isAdmin) return;
+
     const currentReply = replyTo;
     setReplyTo(null);
     setShowStickers(false);
 
-    if (text === '/owner 9999') { setIsOwner(true); localStorage.setItem('whatapp_is_owner', 'true'); setShowOwnerModal(true); return; }
-    if (isChatLocked && !isOwner) return;
-
-    emit({
-      type: 'CHAT',
-      id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      sender: username,
-      text,
-      isSticker: Boolean(customSticker),
-      replyTo: currentReply,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    });
+    emit({ type: 'CHAT', sender: username, text, isSticker: Boolean(customSticker), replyTo: currentReply, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
     AI.playAppSound?.('send');
 
-    if (text.startsWith(botPrefix) || text.startsWith('بوت ')) {
-      const prompt = text.replace(/^(!|بوت\s*)/, '').trim();
+    // الـ AI يعمل بالبريفكس # وفقط لمن فعّل رمز الأدمن 123344
+    if (text.startsWith('#')) {
+      if (!isAdmin) return;
+      const prompt = text.slice(1).trim();
       if (!prompt) return;
-      const direct = executeSiteControl(prompt);
+      const direct = executeAdminControl(prompt);
       if (direct) {
-        emit({ type: 'CHAT', id: `bot_${Date.now()}`, sender: '🤖 المساعد الذكي', text: direct, isBot: true, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+        emit({ type: 'CHAT', sender: '🤖 مساعد الأدمن #', text: direct, isBot: true, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
         return;
       }
       setIsAiTyping(true);
       try {
         const aiRaw = await AI.askModernAI(prompt, username);
-        emit({ type: 'CHAT', id: `bot_${Date.now()}`, sender: '🤖 المساعد الذكي', text: executeSiteControl(aiRaw) || aiRaw, isBot: true, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+        emit({ type: 'CHAT', sender: '🤖 مساعد الأدمن #', text: executeAdminControl(aiRaw) || aiRaw, isBot: true, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
       } finally { setIsAiTyping(false); }
     }
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (mutedUsers.includes(username) && !isAdmin) return alert('🔇 أنت مكتوم من قِبل الإدارة');
     const file = e.target.files?.[0];
     if (!file) return;
     const r = new FileReader();
     r.onload = () => {
-      emit({ type: 'CHAT', id: `${Date.now()}_m`, sender: username, text: file.name, replyTo, mediaUrl: r.result as string, mediaType: file.type.startsWith('video') ? 'video' : file.type.startsWith('audio') ? 'audio' : 'image', time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+      emit({ type: 'CHAT', sender: username, text: file.name, replyTo, mediaUrl: r.result as string, mediaType: file.type.startsWith('video') ? 'video' : file.type.startsWith('audio') ? 'audio' : 'image', time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
       setReplyTo(null);
     };
     r.readAsDataURL(file);
   };
 
   const toggleVoiceRecording = async () => {
+    if (mutedUsers.includes(username) && !isAdmin) return alert('🔇 أنت مكتوم من قِبل الإدارة');
     if (isRecording) { mediaRecorderRef.current?.stop(); setIsRecording(false); return; }
     try {
       const s = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -403,7 +447,7 @@ export default function WhatApp() {
       rec.onstop = () => {
         const r = new FileReader();
         r.onload = () => {
-          emit({ type: 'CHAT', id: `${Date.now()}_v`, sender: username, text: '🎤 رسالة صوتية', replyTo, mediaUrl: r.result as string, mediaType: 'audio', time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+          emit({ type: 'CHAT', sender: username, text: '🎤 رسالة صوتية', replyTo, mediaUrl: r.result as string, mediaType: 'audio', time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
           setReplyTo(null);
         };
         r.readAsDataURL(new Blob(audioChunksRef.current, { type: 'audio/webm' }));
@@ -415,16 +459,31 @@ export default function WhatApp() {
 
   const currentTheme = THEMES[theme] || THEMES.classic;
   const fontClass = fontSize === 'large' ? 'text-lg' : fontSize === 'small' ? 'text-xs' : 'text-sm';
+  const isUserMuted = mutedUsers.includes(username) && !isAdmin;
 
+  // شاشة الدخول بالاسم لأول مرة فقط (لا يمكن للمستخدم تغيير اسمه بعدها)
   if (!username) {
     return (
       <div dir="rtl" className="h-[100dvh] w-screen flex items-center justify-center bg-[#075e54] p-4">
         <div className="w-full max-w-md bg-white rounded-3xl p-8 shadow-2xl text-center">
           <div className="w-20 h-20 mx-auto mb-4 rounded-full bg-[#00a884] text-white flex items-center justify-center text-4xl shadow-lg">💬</div>
           <h1 className="text-3xl font-black text-[#075e54] mb-2">واتاب</h1>
-          <p className="text-slate-500 text-sm mb-6">سجل اسمك فقط للدخول الفوري للدردشة والمكالمات</p>
+          <p className="text-slate-500 text-xs mb-6">سجل اسمك للدخول (ملاحظة: الاسم ثابت ولا يتغير إلا بواسطة الإدارة)</p>
           <input value={inputName} onChange={(e) => setInputName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && inputName.trim()) { localStorage.setItem('whatapp_username', inputName.trim()); setUsername(inputName.trim()); } }} placeholder="اكتب اسمك هنا..." className="w-full p-4 rounded-2xl bg-slate-100 border-2 border-[#00a884] text-slate-900 text-center font-bold text-lg outline-none mb-4" />
           <button onClick={() => { if (inputName.trim()) { localStorage.setItem('whatapp_username', inputName.trim()); setUsername(inputName.trim()); } }} className="w-full py-4 rounded-2xl bg-[#00a884] hover:bg-[#075e54] text-white font-black text-lg shadow-lg">دخول الدردشة 🚀</button>
+        </div>
+      </div>
+    );
+  }
+
+  // شاشة الحظر إذا قام الأدمن بطرد المستخدم
+  if (kickedUsers.includes(username) && !isAdmin) {
+    return (
+      <div dir="rtl" className="h-[100dvh] w-screen flex items-center justify-center bg-rose-950 text-white p-6 text-center">
+        <div className="max-w-md bg-rose-900/60 border-2 border-rose-500 rounded-3xl p-8 shadow-2xl">
+          <div className="text-6xl mb-4">🚫</div>
+          <h1 className="text-2xl font-black mb-2">تم طردك من الدردشة</h1>
+          <p className="text-sm text-rose-200">قام مسؤول الغرفة بطرد الحساب ({username}) من الموقع.</p>
         </div>
       </div>
     );
@@ -490,43 +549,44 @@ export default function WhatApp() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="font-black text-base">{roomTitle}</h1>
+              <span className="text-[11px] bg-black/20 px-2 py-0.5 rounded-full font-bold">اسمك: {username} {isAdmin && '👑'}</span>
               <span className={`w-2.5 h-2.5 rounded-full ${isConnected ? 'bg-emerald-300 animate-pulse' : 'bg-amber-300'}`} />
             </div>
-            <div className="flex items-center gap-1 overflow-x-auto max-w-[42vw] sm:max-w-md">
+            <div className="flex items-center gap-1 overflow-x-auto max-w-[42vw] sm:max-w-md mt-0.5">
               <span className="text-[11px] opacity-90 font-bold">المتواجدون ({onlineUsers.length || 1}):</span>
-              {onlineUsers.map((u) => <button key={u} onClick={() => setInputText((p) => `${p} @${u} `)} className="text-[10px] px-2 py-0.5 rounded-full bg-white/20 font-bold shrink-0">{u}</button>)}
+              {onlineUsers.map((u) => (
+                <button key={u} onClick={() => setInputText((p) => `${p} @${u} `)} className="text-[10px] px-2 py-0.5 rounded-full bg-white/20 font-bold shrink-0">
+                  {u} {mutedUsers.includes(u) ? '🔇' : ''}
+                </button>
+              ))}
             </div>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
           <button onClick={() => { setInCall(true); setActivePage('call'); }} className="px-3.5 py-2 rounded-xl bg-[#00a884] hover:bg-emerald-500 text-white font-black text-xs shadow">📞 {inCall ? 'صفحة المكالمة' : 'مكالمة'}</button>
           <button onClick={() => setShowPermsModal(true)} className="px-3 py-2 rounded-xl bg-white/20 text-white font-bold text-xs">🛡️ الأذونات</button>
-          <button onClick={() => setShowOwnerModal(true)} className="px-3 py-2 rounded-xl bg-white/20 text-white font-bold text-xs">🎨 الثيمات</button>
+          <button onClick={() => setShowOwnerModal(true)} className="px-3 py-2 rounded-xl bg-white/20 text-white font-bold text-xs">👑 الإدارة والثيمات</button>
         </div>
       </header>
 
-      {pinnedMessage && <div className="bg-amber-100 text-amber-900 px-4 py-1.5 text-xs font-bold flex justify-between"><span>📌 مثبت: {pinnedMessage}</span>{isOwner && <button onClick={() => emit({ type: 'PIN', value: '' })}>✕</button>}</div>}
+      {pinnedMessage && <div className="bg-amber-100 text-amber-900 px-4 py-1.5 text-xs font-bold flex justify-between"><span>📌 مثبت: {pinnedMessage}</span>{isAdmin && <button onClick={() => emit({ type: 'PIN', value: '' })}>✕</button>}</div>}
 
       <main style={customBg ? { backgroundColor: customBg } : undefined} className={`flex-1 overflow-y-auto p-4 space-y-3 ${currentTheme.chatBg}`}>
         {messages.map((m) => {
           const isMe = m.sender === username;
-          const canDelete = isMe || isOwner;
+          const canDelete = isMe || isAdmin;
           return (
             <div key={m.id} className={`flex flex-col ${isMe ? 'items-start' : 'items-end'}`}>
               <div className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 border shadow-sm ${m.isBot ? 'bg-[#075e54] text-white' : isMe ? `${currentTheme.myMsg} rounded-tr-none` : `${currentTheme.otherMsg} rounded-tl-none`}`}>
-                {/* رأس الرسالة + أزرار الرد والحذف */}
                 <div className="flex items-center justify-between gap-3 mb-1">
-                  <span className="text-[11px] font-black text-[#075e54] dark:text-emerald-300">{m.sender}</span>
+                  <span className="text-[11px] font-black text-[#075e54]">{m.sender}</span>
                   <div className="flex items-center gap-2">
-                    <button onClick={() => setReplyTo({ id: m.id, sender: m.sender, text: m.text || 'مرفق وسائط' })} title="رد على الرسالة" className="text-[11px] font-bold opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded bg-black/5">↩️ رد</button>
-                    {canDelete && (
-                      <button onClick={() => emit({ type: 'DELETE_MSG', msgId: m.id })} title="حذف الرسالة" className="text-[11px] opacity-75 hover:opacity-100 text-rose-600 px-1">🗑️</button>
-                    )}
+                    <button onClick={() => setReplyTo({ id: m.id, sender: m.sender, text: m.text || 'مرفق وسائط' })} className="text-[11px] font-bold opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded bg-black/5">↩️ رد</button>
+                    {canDelete && <button onClick={() => emit({ type: 'DELETE_MSG', msgId: m.id })} className="text-[11px] opacity-75 hover:opacity-100 text-rose-600 px-1">🗑️</button>}
                     <span className="text-[10px] opacity-60">{m.time}</span>
                   </div>
                 </div>
 
-                {/* صندوق الرسالة المردود عليها (Reply Box) */}
                 {m.replyTo && (
                   <div className="mb-1.5 p-2 rounded-lg bg-black/10 border-r-4 border-[#00a884] text-xs">
                     <div className="font-black text-[10px] opacity-85">رداً على {m.replyTo.sender}:</div>
@@ -542,13 +602,10 @@ export default function WhatApp() {
 
                 <p className={`whitespace-pre-wrap break-words font-medium ${m.isSticker ? 'text-5xl py-2 text-center' : ''}`}>{m.text}</p>
 
-                {/* شريط التفاعل بالملصقات والإيموجي على الرسالة */}
                 <div className="flex items-center justify-between gap-2 mt-1.5 pt-1 border-t border-black/10">
                   <div className="flex items-center gap-1">
                     {['❤️', '😂', '🔥', '👍', '👏', '🎉'].map((em) => (
-                      <button key={em} onClick={() => emit({ type: 'REACTION', msgId: m.id, emoji: em, user: username })} className="text-xs opacity-65 hover:opacity-100 hover:scale-125 transition-transform">
-                        {em}
-                      </button>
+                      <button key={em} onClick={() => emit({ type: 'REACTION', msgId: m.id, emoji: em, user: username })} className="text-xs opacity-65 hover:opacity-100 hover:scale-125 transition-transform">{em}</button>
                     ))}
                   </div>
                   {m.reactions && Object.keys(m.reactions).length > 0 && (
@@ -561,11 +618,10 @@ export default function WhatApp() {
             </div>
           );
         })}
-        {isAiTyping && <div className="text-xs font-bold text-[#075e54] animate-pulse">🤖 المساعد الذكي يكتب...</div>}
+        {isAiTyping && <div className="text-xs font-bold text-[#075e54] animate-pulse">🤖 مساعد الأدمن (#) يكتب...</div>}
         <div ref={messagesEndRef} />
       </main>
 
-      {/* شريط المعاينة عند اختيار الرد على رسالة (Reply Banner) */}
       {replyTo && (
         <div className="px-4 py-2 bg-emerald-50 border-t border-emerald-200 flex items-center justify-between text-xs text-slate-800">
           <div className="border-r-4 border-[#00a884] pr-2">
@@ -576,25 +632,27 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* نافذة إرسال الملصقات السريعة */}
       {showStickers && (
         <div className="px-4 py-2.5 bg-white border-t border-slate-200 flex items-center gap-2 overflow-x-auto">
-          <span className="text-xs font-bold text-slate-500 shrink-0">ملصقات سريعة:</span>
-          {STICKERS.map((st) => (
-            <button key={st} onClick={() => sendMessage(st)} className="text-2xl hover:scale-125 transition-transform px-1">
-              {st}
-            </button>
-          ))}
+          <span className="text-xs font-bold text-slate-500 shrink-0">ملصقات:</span>
+          {STICKERS.map((st) => <button key={st} onClick={() => sendMessage(st)} className="text-2xl hover:scale-125 transition-transform px-1">{st}</button>)}
         </div>
       )}
 
       <footer className={`p-2.5 flex items-center gap-1.5 ${currentTheme.barBg}`}>
         <input ref={fileInputRef} type="file" accept="image/*,video/*,audio/*" onChange={handleFileUpload} className="hidden" />
-        <button onClick={() => setShowSnapModal(true)} title="فتح الكاميرا والتصوير" className="px-3 py-2.5 rounded-2xl bg-[#00a884] text-white font-black text-xs shadow shrink-0">📷 كاميرا</button>
-        <button onClick={() => setShowStickers(!showStickers)} title="ملصقات" className="p-2.5 rounded-2xl bg-white border border-slate-300 text-slate-800 font-bold shrink-0">😊</button>
-        <button onClick={() => fileInputRef.current?.click()} title="إرفاق ملف" className="p-2.5 rounded-2xl bg-white border border-slate-300 text-slate-800 font-bold shrink-0">📎</button>
-        <button onClick={toggleVoiceRecording} title="تسجيل صوتي" className={`p-2.5 rounded-2xl font-bold shrink-0 ${isRecording ? 'bg-rose-600 text-white animate-pulse' : 'bg-white border border-slate-300 text-slate-800'}`}>🎤</button>
-        <input value={inputText} onChange={(e) => setInputText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendMessage()} disabled={isChatLocked && !isOwner} placeholder={isChatLocked && !isOwner ? '🔒 الدردشة مقفلة' : 'اكتب رسالتك هنا...'} className={`flex-1 px-4 py-2.5 rounded-2xl outline-none font-medium text-sm ${currentTheme.inputBg}`} />
+        <button onClick={() => setShowSnapModal(true)} disabled={isUserMuted} className="px-3 py-2.5 rounded-2xl bg-[#00a884] text-white font-black text-xs shadow shrink-0">📷 كاميرا</button>
+        <button onClick={() => setShowStickers(!showStickers)} disabled={isUserMuted} className="p-2.5 rounded-2xl bg-white border border-slate-300 text-slate-800 font-bold shrink-0">😊</button>
+        <button onClick={() => fileInputRef.current?.click()} disabled={isUserMuted} className="p-2.5 rounded-2xl bg-white border border-slate-300 text-slate-800 font-bold shrink-0">📎</button>
+        <button onClick={toggleVoiceRecording} disabled={isUserMuted} className={`p-2.5 rounded-2xl font-bold shrink-0 ${isRecording ? 'bg-rose-600 text-white animate-pulse' : 'bg-white border border-slate-300 text-slate-800'}`}>🎤</button>
+        <input
+          value={inputText}
+          onChange={(e) => setInputText(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
+          disabled={(isChatLocked || isUserMuted) && !isAdmin}
+          placeholder={isUserMuted ? '🔇 أنت مكتوم من قِبل الإدارة' : isChatLocked && !isAdmin ? '🔒 الدردشة مقفلة بواسطة الإدارة' : isAdmin ? 'اكتب رسالتك أو استخدم # لأوامر الـ AI...' : 'اكتب رسالتك هنا...'}
+          className={`flex-1 px-4 py-2.5 rounded-2xl outline-none font-medium text-sm ${currentTheme.inputBg}`}
+        />
         <button onClick={() => sendMessage()} className={`px-5 py-2.5 rounded-2xl font-black text-sm shadow-md ${currentTheme.accent}`}>إرسال</button>
       </footer>
 
@@ -626,24 +684,56 @@ export default function WhatApp() {
         </div>
       )}
 
+      {/* نافذة الإدارة (رمز 123344) والثيمات */}
       {showOwnerModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setShowOwnerModal(false)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg bg-white text-slate-800 rounded-3xl overflow-hidden border-2 border-[#075e54] p-5 space-y-4">
-            <div className="flex justify-between items-center"><h2 className="font-black text-base text-[#075e54]">🎨 الثيمات وإدارة الغرفة</h2><button onClick={() => setShowOwnerModal(false)}>✕</button></div>
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg bg-white text-slate-800 rounded-3xl overflow-hidden border-2 border-[#075e54] p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex justify-between items-center"><h2 className="font-black text-base text-[#075e54]">👑 لوحة الإدارة والثيمات</h2><button onClick={() => setShowOwnerModal(false)}>✕</button></div>
+
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {Object.entries(THEMES).map(([k, v]) => (
-                <button key={k} onClick={() => emit({ type: 'THEME', value: k })} className={`p-3 rounded-2xl border font-bold text-xs ${theme === k ? 'bg-[#075e54] text-white' : 'bg-slate-50 text-slate-800'}`}>{v.name}</button>
+                <button key={k} onClick={() => emit({ type: 'THEME', value: k })} className={`p-2.5 rounded-2xl border font-bold text-xs ${theme === k ? 'bg-[#075e54] text-white' : 'bg-slate-50 text-slate-800'}`}>{v.name}</button>
               ))}
             </div>
-            {!isOwner ? (
-              <div className="flex gap-2 pt-2">
-                <input type="password" value={ownerPassInput} onChange={(e) => setOwnerPassInput(e.target.value)} placeholder="رمز الأونر (9999)..." className="flex-1 p-3 rounded-xl bg-slate-100 border text-xs font-bold" />
-                <button onClick={() => { if (ownerPassInput === '9999') { setIsOwner(true); localStorage.setItem('whatapp_is_owner', 'true'); } }} className="px-4 py-3 rounded-xl bg-[#075e54] text-white font-black text-xs">تفعيل الملكية 👑</button>
+
+            {!isAdmin ? (
+              <div className="flex gap-2 pt-3 border-t">
+                <input type="password" value={adminPassInput} onChange={(e) => setAdminPassInput(e.target.value)} placeholder="أدخل رمز الأدمن لتفعيل الصلاحيات والـ AI (#)..." className="flex-1 p-3 rounded-xl bg-slate-100 border text-xs font-bold" />
+                <button onClick={() => { if (adminPassInput === ADMIN_PIN) { setIsAdmin(true); localStorage.setItem('whatapp_admin_123344', 'true'); } else alert('❌ الرمز غير صحيح'); }} className="px-4 py-3 rounded-xl bg-[#075e54] text-white font-black text-xs">تفعيل الأدمن 👑</button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2 pt-2">
-                <button onClick={() => emit({ type: 'CLEAR' })} className="p-3 rounded-xl bg-rose-600 text-white font-bold text-xs">🧹 مسح الشات</button>
-                <button onClick={() => emit({ type: 'LOCK', value: !isChatLocked })} className="p-3 rounded-xl bg-amber-500 text-black font-bold text-xs">{isChatLocked ? '🔓 فتح الشات' : '🔒 قفل الشات'}</button>
+              <div className="space-y-3 pt-3 border-t border-slate-200">
+                <div className="text-xs font-black text-emerald-800 bg-emerald-50 p-2.5 rounded-xl">
+                  ✅ صلاحيات الأدمن مفعلة! يمكنك الآن استخدام البوت الذكي عبر البريفكس <b>#</b> (مثل: <b>#اقفل الشات</b> أو <b>#كتم فلان</b> أو <b>#طرد فلان</b> أو <b>#غير اسم فلان الى علان</b>).
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button onClick={() => emit({ type: 'CLEAR' })} className="p-3 rounded-xl bg-rose-600 text-white font-bold text-xs">🧹 مسح الشات للجميع</button>
+                  <button onClick={() => emit({ type: 'LOCK', value: !isChatLocked })} className="p-3 rounded-xl bg-amber-500 text-black font-bold text-xs">{isChatLocked ? '🔓 فتح الشات' : '🔒 قفل الشات'}</button>
+                </div>
+
+                {/* التحكم بالمستخدمين المتصلين مباشرة */}
+                <div className="bg-slate-50 p-3 rounded-2xl border space-y-2">
+                  <div className="text-xs font-black text-slate-700">👥 التحكم السريع بالمستخدمين (كتم / طرد / تغيير اسم):</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {onlineUsers.map((u) => (
+                      <button key={u} onClick={() => setTargetUserInput(u)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${targetUserInput === u ? 'bg-[#075e54] text-white' : 'bg-white text-slate-800'}`}>
+                        {u} {mutedUsers.includes(u) ? '🔇' : ''} {kickedUsers.includes(u) ? '🚫' : ''}
+                      </button>
+                    ))}
+                  </div>
+                  <input value={targetUserInput} onChange={(e) => setTargetUserInput(e.target.value)} placeholder="اسم المستخدم المستهدف..." className="w-full p-2.5 rounded-xl bg-white border text-xs font-bold" />
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <button onClick={() => targetUserInput && emit({ type: 'MUTE_USER', target: targetUserInput.trim(), muted: true })} className="p-2 rounded-xl bg-amber-600 text-white font-bold text-xs">🔇 إسكات/كتم</button>
+                    <button onClick={() => targetUserInput && emit({ type: 'MUTE_USER', target: targetUserInput.trim(), muted: false })} className="p-2 rounded-xl bg-emerald-600 text-white font-bold text-xs">🔊 فك الكتم</button>
+                    <button onClick={() => targetUserInput && emit({ type: 'KICK_USER', target: targetUserInput.trim(), kicked: true })} className="p-2 rounded-xl bg-rose-700 text-white font-bold text-xs">🚫 طرد</button>
+                    <button onClick={() => targetUserInput && emit({ type: 'KICK_USER', target: targetUserInput.trim(), kicked: false })} className="p-2 rounded-xl bg-sky-600 text-white font-bold text-xs">✅ عفو</button>
+                  </div>
+                  <div className="flex gap-1.5 pt-1">
+                    <input value={newNameInput} onChange={(e) => setNewNameInput(e.target.value)} placeholder="الاسم الجديد للمستخدم..." className="flex-1 p-2.5 rounded-xl bg-white border text-xs font-bold" />
+                    <button onClick={() => { if (targetUserInput.trim() && newNameInput.trim()) { emit({ type: 'RENAME_USER', target: targetUserInput.trim(), newName: newNameInput.trim() }); setNewNameInput(''); } }} className="px-3 py-2 rounded-xl bg-[#075e54] text-white font-black text-xs">✏️ تغيير الاسم</button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
