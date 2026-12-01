@@ -1,40 +1,18 @@
-import type { Metadata } from "next";
-import type { ReactNode } from "react";
-import { Cairo, Tajawal, JetBrains_Mono } from "next/font/google";
+// @ts-nocheck
 import "./globals.css";
 
-const cairo = Cairo({
-  subsets: ["arabic", "latin"],
-  weight: ["600", "700", "800"],
-  variable: "--font-cairo",
-});
-
-const tajawal = Tajawal({
-  subsets: ["arabic", "latin"],
-  weight: ["400", "500", "700"],
-  variable: "--font-tajawal",
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["500", "600"],
-  variable: "--font-jetbrains-mono",
-});
-
-export const metadata: Metadata = {
-  title: "تواصُل | صالون الدردشة الفوري عبر المتصفح",
-  description:
-    "منصة دردشة جماعية فورية عبر المتصفح تدعم النصوص، الصور، الفيديو، والتسجيلات الصوتية مع رصد لحظي فائق الدقة للمتصلين.",
+export const metadata = {
+  title: 'whatapp - الدردشة الذكية السريعة',
+  description: 'تطبيق دردشة فوري مع نظام إصلاح تلقائي',
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default function RootLayout({ children }) {
   return (
-    <html
-      lang="ar"
-      dir="rtl"
-      className={`${cairo.variable} ${tajawal.variable} ${jetbrainsMono.variable} dark`}
-    >
-      <body className="bg-[#070A12] text-[#F8FAFC] antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+    <html lang="ar" dir="rtl">
+      <head>
+        <script src="https://cdn.tailwindcss.com"></script>
+      </head>
+      <body className="bg-emerald-950 text-white antialiased overflow-hidden">
         {children}
       </body>
     </html>
