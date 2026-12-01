@@ -4,7 +4,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import mqtt from 'mqtt';
 import { Send, Mic, Camera, Video, Smile, ShieldCheck, StopCircle, Trash2, Users, Circle } from 'lucide-react';
 
-// توليد أكثر من 240 إيموجي
 const generateEmojis = () => {
   const ranges = [
     [0x1F600, 0x1F64F],
@@ -49,7 +48,6 @@ export default function WhatApp() {
   const chunksRef = useRef([]);
   const joinTimeRef = useRef(Date.now());
 
-  // نظام الإصلاح الذكي التلقائي للأخطاء البرمجية المعقدة
   useEffect(() => {
     const selfHeal = (errorMsg) => {
       console.warn("Self-Healing Triggered:", errorMsg);
@@ -79,7 +77,6 @@ export default function WhatApp() {
     };
   }, []);
 
-  // التعرف على المتصفح وتثبيت الاسم عليه
   useEffect(() => {
     let id = localStorage.getItem('whatapp_device_id');
     if (!id) {
@@ -95,7 +92,6 @@ export default function WhatApp() {
     }
   }, []);
 
-  // المحرك المزدوج الذكي (WebSockets + Vercel Sync) لضمان عدم وجود أي لاق ووصول الرسائل للكل
   useEffect(() => {
     if (!isRegistered || !deviceId || !userName) return;
     joinTimeRef.current = Date.now();
@@ -148,7 +144,6 @@ export default function WhatApp() {
     syncWithServer('online');
     const interval = setInterval(() => syncWithServer('online'), 2500);
 
-    // عند إغلاق المتصفح: مسح الرسائل وتحويل الحالة إلى غير متصل
     const handleUnload = () => {
       setMessages([]);
       navigator.sendBeacon(
