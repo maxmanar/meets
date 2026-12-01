@@ -1,9 +1,7 @@
 // @ts-nocheck
-import "./globals.css";
-
 export const metadata = {
-  title: 'whatapp - الدردشة الذكية السريعة',
-  description: 'تطبيق دردشة فوري مع نظام إصلاح تلقائي',
+  title: 'whatapp - الدردشة السريعة',
+  description: 'تطبيق دردشة فوري ذكي يتحمل الضغط العالي',
 };
 
 export default function RootLayout({ children }) {
@@ -12,7 +10,7 @@ export default function RootLayout({ children }) {
       <head>
         <script src="https://cdn.tailwindcss.com"></script>
       </head>
-      <body className="bg-emerald-950 text-white antialiased overflow-hidden">
+      <body className="bg-emerald-950 text-white antialiased overflow-hidden m-0 p-0 select-none">
         {children}
       </body>
     </html>
