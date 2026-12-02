@@ -7,8 +7,8 @@ const ADMIN_PIN = '123344';
 const STICKERS = ['❤️', '😂', '🔥', '👍', '👏', '🎉', '😍', '😎', '🌹', '✨', '🤝', '🫡'];
 
 const THEMES: Record<string, { name: string; pageBg: string; headerBg: string; chatBg: string; myMsg: string; otherMsg: string; barBg: string; inputBg: string; accent: string }> = {
-  classic: { name: 'واتاب الأصلي (الأول)', pageBg: 'bg-[#efeae2] text-slate-900', headerBg: 'bg-[#075e54] text-white shadow-md', chatBg: 'bg-[#efeae2]', myMsg: 'bg-[#d9fdd3] text-slate-900 border-[#b8e9b0]', otherMsg: 'bg-white text-slate-900 border-slate-200', barBg: 'bg-[#f0f2f5] border-t border-slate-300 text-slate-900', inputBg: 'bg-white text-slate-900 placeholder-slate-400 border border-slate-300', accent: 'bg-[#00a884] hover:bg-[#075e54] text-white' },
-  emerald: { name: 'أبيض وأخضر زمردي', pageBg: 'bg-[#f2fbf7] text-slate-800', headerBg: 'bg-gradient-to-r from-[#065f46] to-[#10b981] text-white shadow-md', chatBg: 'bg-white', myMsg: 'bg-[#059669] text-white border-emerald-700', otherMsg: 'bg-[#f0fdf4] text-slate-800 border-emerald-200', barBg: 'bg-white border-t border-emerald-200 text-slate-800', inputBg: 'bg-[#f0fdf4] text-slate-900 placeholder-slate-400 border border-emerald-300', accent: 'bg-[#10b981] hover:bg-[#059669] text-white' },
+  classic: { name: 'واتاب الأصلي', pageBg: 'bg-[#efeae2] text-slate-900', headerBg: 'bg-[#075e54] text-white shadow-md', chatBg: 'bg-[#efeae2]', myMsg: 'bg-[#d9fdd3] text-slate-900 border-[#b8e9b0]', otherMsg: 'bg-white text-slate-900 border-slate-200', barBg: 'bg-[#f0f2f5] border-t border-slate-300 text-slate-900', inputBg: 'bg-white text-slate-900 placeholder-slate-400 border border-slate-300', accent: 'bg-[#00a884] hover:bg-[#075e54] text-white' },
+  emerald: { name: 'أبيض وأخضر', pageBg: 'bg-[#f2fbf7] text-slate-800', headerBg: 'bg-gradient-to-r from-[#065f46] to-[#10b981] text-white shadow-md', chatBg: 'bg-white', myMsg: 'bg-[#059669] text-white border-emerald-700', otherMsg: 'bg-[#f0fdf4] text-slate-800 border-emerald-200', barBg: 'bg-white border-t border-emerald-200 text-slate-800', inputBg: 'bg-[#f0fdf4] text-slate-900 placeholder-slate-400 border border-emerald-300', accent: 'bg-[#10b981] hover:bg-[#059669] text-white' },
   dark: { name: 'ليلي داكن', pageBg: 'bg-[#0b141a] text-white', headerBg: 'bg-[#202c33] text-white', chatBg: 'bg-[#0b141a]', myMsg: 'bg-[#005c4b] text-white border-emerald-800', otherMsg: 'bg-[#202c33] text-slate-100 border-slate-700', barBg: 'bg-[#202c33] border-t border-slate-800 text-white', inputBg: 'bg-[#2a3942] text-white placeholder-slate-400 border-slate-700', accent: 'bg-[#00a884] hover:bg-emerald-500 text-white' },
   gold: { name: 'ذهبي ملكي', pageBg: 'bg-[#141008] text-amber-50', headerBg: 'bg-gradient-to-r from-amber-800 to-yellow-600 text-white', chatBg: 'bg-[#18130a]', myMsg: 'bg-amber-600 text-white border-amber-400/30', otherMsg: 'bg-amber-950/80 text-amber-100 border-amber-800/50', barBg: 'bg-[#1c160c] border-t border-amber-900/50 text-white', inputBg: 'bg-amber-950/60 text-white placeholder-amber-300/50 border-amber-700/50', accent: 'bg-amber-500 hover:bg-amber-600 text-black' },
   purple: { name: 'بنفسجي نيون', pageBg: 'bg-[#12071f] text-purple-50', headerBg: 'bg-gradient-to-r from-purple-900 to-fuchsia-800 text-white', chatBg: 'bg-[#160926]', myMsg: 'bg-fuchsia-600 text-white border-fuchsia-400/30', otherMsg: 'bg-purple-950/80 text-purple-100 border-purple-800/50', barBg: 'bg-[#1a0b2e] border-t border-purple-900/50 text-white', inputBg: 'bg-purple-950/60 text-white placeholder-purple-300/50 border-purple-700/50', accent: 'bg-fuchsia-600 hover:bg-fuchsia-500 text-white' },
@@ -35,7 +35,6 @@ export default function WhatApp() {
   const [pinnedMessage, setPinnedMessage] = useState('');
   const [emojiRain, setEmojiRain] = useState<string | null>(null);
 
-  // صلاحيات الأدمن وإدارة المستخدمين (رمز 123344)
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminPassInput, setAdminPassInput] = useState('');
   const [mutedUsers, setMutedUsers] = useState<string[]>([]);
@@ -45,6 +44,7 @@ export default function WhatApp() {
   const [isAiTyping, setIsAiTyping] = useState(false);
 
   const [showOwnerModal, setShowOwnerModal] = useState(false);
+  const [showMembersModal, setShowMembersModal] = useState(false);
   const [showPermsModal, setShowPermsModal] = useState(false);
   const [showSnapModal, setShowSnapModal] = useState(false);
   const [previewMedia, setPreviewMedia] = useState<{ url: string; type: string } | null>(null);
@@ -79,7 +79,6 @@ export default function WhatApp() {
   const seenIdsRef = useRef<Set<string>>(new Set());
   const joinTimeRef = useRef<number>(Date.now());
 
-  // عدم تخزين أي رسائل في المتصفح نهائياً (تمسح فور الخروج أو التحديث)
   useEffect(() => {
     joinTimeRef.current = Date.now();
     try {
@@ -113,6 +112,36 @@ export default function WhatApp() {
     setPermsStatus((p) => ({ ...p, notify: res === 'granted' ? 'مفعل ✅' : 'مرفوض ❌' }));
   };
 
+  // ميزة لصق الصور من الحافظة (Paste from Clipboard)
+  const handlePaste = (e: React.ClipboardEvent) => {
+    if (mutedUsers.includes(username) && !isAdmin) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image')) {
+        const file = items[i].getAsFile();
+        if (file) {
+          e.preventDefault();
+          const reader = new FileReader();
+          reader.onload = () => {
+            emit({
+              type: 'CHAT',
+              sender: username,
+              text: '📋 صورة من الحافظة (لصق)',
+              replyTo,
+              mediaUrl: reader.result as string,
+              mediaType: 'image',
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            });
+            setReplyTo(null);
+          };
+          reader.readAsDataURL(file);
+          break;
+        }
+      }
+    }
+  };
+
   useEffect(() => {
     if (!showSnapModal) {
       snapStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -126,7 +155,7 @@ export default function WhatApp() {
         snapStreamRef.current = s;
         setPermsStatus((p) => ({ ...p, camera: 'مفعل ✅' }));
         if (snapVideoRef.current) snapVideoRef.current.srcObject = s;
-      }).catch(() => alert('يرجى السماح بإذن الكاميرا من قائمة الأذونات 🛡️'));
+      }).catch(() => alert('يرجى تفعيل إذن الكاميرا من قائمة الأذونات 🛡️'));
     return () => { mounted = false; snapStreamRef.current?.getTracks().forEach((t) => t.stop()); };
   }, [showSnapModal, snapFacing]);
 
@@ -262,7 +291,6 @@ export default function WhatApp() {
 
   const applyPayload = useCallback((d: any) => {
     if (!d) return;
-    // تجاهل أي رسائل قديمة قبل دخول الموقع لضمان عدم استرجاع أي رسائل سابقة
     if (d.ts && d.ts < joinTimeRef.current) return;
     if (d.id) {
       if (seenIdsRef.current.has(d.id)) return;
@@ -337,7 +365,6 @@ export default function WhatApp() {
     return () => { clearInterval(t); client?.end(true); };
   }, [username, applyPayload]);
 
-  // أوامر الأدمن والـ AI (بريفكس # للأدمن فقط)
   const executeAdminControl = useCallback((text: string): string | null => {
     const s = text.trim();
     const renameMatch = s.match(/^(?:غير اسم|تغيير اسم)\s+(.+?)\s+(?:الى|إلى)\s+(.+)$/);
@@ -392,10 +419,7 @@ export default function WhatApp() {
     }
 
     if (kickedUsers.includes(username) && !isAdmin) return;
-    if (mutedUsers.includes(username) && !isAdmin) {
-      alert('🔇 لقد تم إسكاتك من قِبل الإدارة ولا يمكنك إرسال رسائل.');
-      return;
-    }
+    if (mutedUsers.includes(username) && !isAdmin) return alert('🔇 لقد تم إسكاتك من قِبل الإدارة.');
     if (isChatLocked && !isAdmin) return;
 
     const currentReply = replyTo;
@@ -405,7 +429,6 @@ export default function WhatApp() {
     emit({ type: 'CHAT', sender: username, text, isSticker: Boolean(customSticker), replyTo: currentReply, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
     AI.playAppSound?.('send');
 
-    // الـ AI يعمل بالبريفكس # وفقط لمن فعّل رمز الأدمن 123344
     if (text.startsWith('#')) {
       if (!isAdmin) return;
       const prompt = text.slice(1).trim();
@@ -461,7 +484,6 @@ export default function WhatApp() {
   const fontClass = fontSize === 'large' ? 'text-lg' : fontSize === 'small' ? 'text-xs' : 'text-sm';
   const isUserMuted = mutedUsers.includes(username) && !isAdmin;
 
-  // شاشة الدخول بالاسم لأول مرة فقط (لا يمكن للمستخدم تغيير اسمه بعدها)
   if (!username) {
     return (
       <div dir="rtl" className="h-[100dvh] w-screen flex items-center justify-center bg-[#075e54] p-4">
@@ -476,7 +498,6 @@ export default function WhatApp() {
     );
   }
 
-  // شاشة الحظر إذا قام الأدمن بطرد المستخدم
   if (kickedUsers.includes(username) && !isAdmin) {
     return (
       <div dir="rtl" className="h-[100dvh] w-screen flex items-center justify-center bg-rose-950 text-white p-6 text-center">
@@ -539,7 +560,7 @@ export default function WhatApp() {
   }
 
   return (
-    <div dir="rtl" style={customBg ? { backgroundColor: customBg } : undefined} className={`h-[100dvh] w-screen overflow-hidden flex flex-col select-none ${currentTheme.pageBg} ${fontClass}`}>
+    <div onPaste={handlePaste} dir="rtl" style={customBg ? { backgroundColor: customBg } : undefined} className={`h-[100dvh] w-screen overflow-hidden flex flex-col select-none ${currentTheme.pageBg} ${fontClass}`}>
       {emojiRain && <div className="fixed inset-0 pointer-events-none z-50 flex justify-around">{Array.from({ length: 14 }).map((_, i) => <span key={i} className="text-4xl animate-bounce">{emojiRain}</span>)}</div>}
       {mentionAlert && <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-6 py-2 rounded-2xl bg-[#075e54] text-white font-black shadow-2xl">{mentionAlert}</div>}
 
@@ -563,9 +584,10 @@ export default function WhatApp() {
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          <button onClick={() => { setInCall(true); setActivePage('call'); }} className="px-3.5 py-2 rounded-xl bg-[#00a884] hover:bg-emerald-500 text-white font-black text-xs shadow">📞 {inCall ? 'صفحة المكالمة' : 'مكالمة'}</button>
+          <button onClick={() => { setInCall(true); setActivePage('call'); }} className="px-3.5 py-2 rounded-xl bg-[#00a884] hover:bg-emerald-500 text-white font-black text-xs shadow">📞 {inCall ? 'المكالمة' : 'مكالمة'}</button>
+          <button onClick={() => setShowMembersModal(true)} className="px-3 py-2 rounded-xl bg-white/20 text-white font-bold text-xs">👥 الأعضاء ({onlineUsers.length || 1})</button>
           <button onClick={() => setShowPermsModal(true)} className="px-3 py-2 rounded-xl bg-white/20 text-white font-bold text-xs">🛡️ الأذونات</button>
-          <button onClick={() => setShowOwnerModal(true)} className="px-3 py-2 rounded-xl bg-white/20 text-white font-bold text-xs">👑 الإدارة والثيمات</button>
+          <button onClick={() => setShowOwnerModal(true)} className="px-3 py-2 rounded-xl bg-white/20 text-white font-bold text-xs">👑 الإدارة</button>
         </div>
       </header>
 
@@ -580,8 +602,11 @@ export default function WhatApp() {
               <div className={`max-w-[85%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 border shadow-sm ${m.isBot ? 'bg-[#075e54] text-white' : isMe ? `${currentTheme.myMsg} rounded-tr-none` : `${currentTheme.otherMsg} rounded-tl-none`}`}>
                 <div className="flex items-center justify-between gap-3 mb-1">
                   <span className="text-[11px] font-black text-[#075e54]">{m.sender}</span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button onClick={() => setReplyTo({ id: m.id, sender: m.sender, text: m.text || 'مرفق وسائط' })} className="text-[11px] font-bold opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded bg-black/5">↩️ رد</button>
+                    {m.text && (
+                      <button onClick={() => { navigator.clipboard.writeText(m.text); alert('تم نسخ الرسالة بنجاح! 📋'); }} title="نسخ الرسالة" className="text-[11px] font-bold opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded bg-black/5">📋 نسخ</button>
+                    )}
                     {canDelete && <button onClick={() => emit({ type: 'DELETE_MSG', msgId: m.id })} className="text-[11px] opacity-75 hover:opacity-100 text-rose-600 px-1">🗑️</button>}
                     <span className="text-[10px] opacity-60">{m.time}</span>
                   </div>
@@ -647,10 +672,11 @@ export default function WhatApp() {
         <button onClick={toggleVoiceRecording} disabled={isUserMuted} className={`p-2.5 rounded-2xl font-bold shrink-0 ${isRecording ? 'bg-rose-600 text-white animate-pulse' : 'bg-white border border-slate-300 text-slate-800'}`}>🎤</button>
         <input
           value={inputText}
+          onPaste={handlePaste}
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && sendMessage()}
           disabled={(isChatLocked || isUserMuted) && !isAdmin}
-          placeholder={isUserMuted ? '🔇 أنت مكتوم من قِبل الإدارة' : isChatLocked && !isAdmin ? '🔒 الدردشة مقفلة بواسطة الإدارة' : isAdmin ? 'اكتب رسالتك أو استخدم # لأوامر الـ AI...' : 'اكتب رسالتك هنا...'}
+          placeholder={isUserMuted ? '🔇 أنت مكتوم من قِبل الإدارة' : isChatLocked && !isAdmin ? '🔒 الدردشة مقفلة' : isAdmin ? 'اكتب أو الصق صورة، أو استخدم # للـ AI...' : 'اكتب أو الصق صورة هنا...'}
           className={`flex-1 px-4 py-2.5 rounded-2xl outline-none font-medium text-sm ${currentTheme.inputBg}`}
         />
         <button onClick={() => sendMessage()} className={`px-5 py-2.5 rounded-2xl font-black text-sm shadow-md ${currentTheme.accent}`}>إرسال</button>
@@ -664,6 +690,32 @@ export default function WhatApp() {
             <div className="p-4 flex gap-2 bg-slate-100">
               <button onClick={() => setSnapFacing((f) => (f === 'user' ? 'environment' : 'user'))} className="px-4 py-3 rounded-2xl bg-white border text-slate-900 font-bold text-xs">🔄 قلب العدسة</button>
               <button onClick={captureAndSendPhoto} className="flex-1 py-3 rounded-2xl bg-[#00a884] text-white font-black text-sm">📸 التقاط وإرسال</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* نافذة قائمة الأعضاء المتواجدين */}
+      {showMembersModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setShowMembersModal(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm bg-white text-slate-800 rounded-3xl overflow-hidden border-2 border-[#075e54] p-5 shadow-2xl">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="font-black text-base text-[#075e54]">👥 قائمة الأعضاء ({onlineUsers.length || 1})</h2>
+              <button onClick={() => setShowMembersModal(false)} className="w-8 h-8 rounded-full bg-slate-100 font-bold">✕</button>
+            </div>
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {onlineUsers.map((u) => (
+                <div key={u} className="flex items-center justify-between p-2.5 rounded-2xl bg-slate-50 border">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                    <span className="font-bold text-sm text-slate-900">{u} {u === username && '(أنت)'}</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {mutedUsers.includes(u) && <span className="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-lg font-bold">🔇 مكتوم</span>}
+                    <button onClick={() => { setInputText((p) => `${p} @${u} `); setShowMembersModal(false); }} className="text-xs px-2.5 py-1 rounded-xl bg-[#00a884] text-white font-bold">منشن</button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -684,7 +736,6 @@ export default function WhatApp() {
         </div>
       )}
 
-      {/* نافذة الإدارة (رمز 123344) والثيمات */}
       {showOwnerModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setShowOwnerModal(false)}>
           <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg bg-white text-slate-800 rounded-3xl overflow-hidden border-2 border-[#075e54] p-5 space-y-4 max-h-[85vh] overflow-y-auto">
@@ -698,13 +749,13 @@ export default function WhatApp() {
 
             {!isAdmin ? (
               <div className="flex gap-2 pt-3 border-t">
-                <input type="password" value={adminPassInput} onChange={(e) => setAdminPassInput(e.target.value)} placeholder="أدخل رمز الأدمن لتفعيل الصلاحيات والـ AI (#)..." className="flex-1 p-3 rounded-xl bg-slate-100 border text-xs font-bold" />
+                <input type="password" value={adminPassInput} onChange={(e) => setAdminPassInput(e.target.value)} placeholder="رمز الأدمن (123344)..." className="flex-1 p-3 rounded-xl bg-slate-100 border text-xs font-bold" />
                 <button onClick={() => { if (adminPassInput === ADMIN_PIN) { setIsAdmin(true); localStorage.setItem('whatapp_admin_123344', 'true'); } else alert('❌ الرمز غير صحيح'); }} className="px-4 py-3 rounded-xl bg-[#075e54] text-white font-black text-xs">تفعيل الأدمن 👑</button>
               </div>
             ) : (
               <div className="space-y-3 pt-3 border-t border-slate-200">
                 <div className="text-xs font-black text-emerald-800 bg-emerald-50 p-2.5 rounded-xl">
-                  ✅ صلاحيات الأدمن مفعلة! يمكنك الآن استخدام البوت الذكي عبر البريفكس <b>#</b> (مثل: <b>#اقفل الشات</b> أو <b>#كتم فلان</b> أو <b>#طرد فلان</b> أو <b>#غير اسم فلان الى علان</b>).
+                  ✅ صلاحيات الأدمن مفعلة! يمكنك الآن استخدام الـ AI عبر البريفكس <b>#</b> (مثل: <b>#اقفل الشات</b> أو <b>#كتم فلان</b> أو <b>#طرد فلان</b> أو <b>#غير اسم فلان الى علان</b>).
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -712,9 +763,8 @@ export default function WhatApp() {
                   <button onClick={() => emit({ type: 'LOCK', value: !isChatLocked })} className="p-3 rounded-xl bg-amber-500 text-black font-bold text-xs">{isChatLocked ? '🔓 فتح الشات' : '🔒 قفل الشات'}</button>
                 </div>
 
-                {/* التحكم بالمستخدمين المتصلين مباشرة */}
                 <div className="bg-slate-50 p-3 rounded-2xl border space-y-2">
-                  <div className="text-xs font-black text-slate-700">👥 التحكم السريع بالمستخدمين (كتم / طرد / تغيير اسم):</div>
+                  <div className="text-xs font-black text-slate-700">👥 التحكم بالمستخدمين (كتم / طرد / تغيير اسم):</div>
                   <div className="flex flex-wrap gap-1.5">
                     {onlineUsers.map((u) => (
                       <button key={u} onClick={() => setTargetUserInput(u)} className={`px-2.5 py-1 rounded-lg text-xs font-bold border ${targetUserInput === u ? 'bg-[#075e54] text-white' : 'bg-white text-slate-800'}`}>
@@ -724,7 +774,7 @@ export default function WhatApp() {
                   </div>
                   <input value={targetUserInput} onChange={(e) => setTargetUserInput(e.target.value)} placeholder="اسم المستخدم المستهدف..." className="w-full p-2.5 rounded-xl bg-white border text-xs font-bold" />
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    <button onClick={() => targetUserInput && emit({ type: 'MUTE_USER', target: targetUserInput.trim(), muted: true })} className="p-2 rounded-xl bg-amber-600 text-white font-bold text-xs">🔇 إسكات/كتم</button>
+                    <button onClick={() => targetUserInput && emit({ type: 'MUTE_USER', target: targetUserInput.trim(), muted: true })} className="p-2 rounded-xl bg-amber-600 text-white font-bold text-xs">🔇 كتم</button>
                     <button onClick={() => targetUserInput && emit({ type: 'MUTE_USER', target: targetUserInput.trim(), muted: false })} className="p-2 rounded-xl bg-emerald-600 text-white font-bold text-xs">🔊 فك الكتم</button>
                     <button onClick={() => targetUserInput && emit({ type: 'KICK_USER', target: targetUserInput.trim(), kicked: true })} className="p-2 rounded-xl bg-rose-700 text-white font-bold text-xs">🚫 طرد</button>
                     <button onClick={() => targetUserInput && emit({ type: 'KICK_USER', target: targetUserInput.trim(), kicked: false })} className="p-2 rounded-xl bg-sky-600 text-white font-bold text-xs">✅ عفو</button>
