@@ -584,6 +584,17 @@ export default function WhatApp() {
                     <button onClick={() => setReplyTo({ id: m.id, sender: m.sender, text: m.text || 'مرفق وسائط' })} className="text-[11px] font-bold opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded bg-black/5">↩️ رد</button>
                     {canDelete && <button onClick={() => emit({ type: 'DELETE_MSG', msgId: m.id })} className="text-[11px] opacity-75 hover:opacity-100 text-rose-600 px-1">🗑️</button>}
                     <span className="text-[10px] opacity-60">{m.time}</span>
+                    <button
+  type="button"
+  onClick={() => {
+    navigator.clipboard.writeText(m.text || m.mediaUrl || '');
+    alert('تم نسخ الرسالة 📋');
+  }}
+  title="نسخ"
+  className="hover:scale-125 transition text-xs px-1 cursor-pointer"
+>
+  📋
+</button>
                   </div>
                 </div>
 
