@@ -41,7 +41,11 @@ export default function WhatAppChat() {
   const [replyMsg, setReplyMsg] = useState<Message | null>(null);
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [theme, setTheme] = useState<ThemeKey>('classic');
-  const [activePage, setActivePage] = useState<'chat' | 'call'>('chat');
+
+  // Typing status
+  const [typingStatus, setTypingStatus] = useState<string>('');
+  const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const lastTypingSentRef = useRef<number>(0);
 
   // Admin states
   const [isAdmin, setIsAdmin] = useState(false);
@@ -62,12 +66,12 @@ export default function WhatAppChat() {
   // Stickers drawer
   const [showStickers, setShowStickers] = useState(false);
 
-  // Call states
+  // Call states (Modal Overlay)
   const [isInCall, setIsInCall] = useState(false);
+  const [showCallModal, setShowCallModal] = useState(false);
   const [isMicMuted, setIsMicMuted] = useState(false);
   const [isSpeakerMuted, setIsSpeakerMuted] = useState(false);
   const [isCamOff, setIsCamOff] = useState(false);
-  const [is60fps, setIs60fps] = useState(true);
 
   // Quick Camera snap modal
   const [showCamera, setShowCamera] = useState(false);
@@ -81,11 +85,10 @@ export default function WhatAppChat() {
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
-  const joinTimeRef = useRef<number>(Date.now());
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const lastSendTimeRef = useRef<number>(0);
 
-  // Initial load: username and admin rights
+  // Initial load
   useEffect(() => {
     localStorage.removeItem('whatapp_messages_cache_v5');
     sessionStorage.removeItem('whatapp_session_msgs');
@@ -192,6 +195,14 @@ export default function WhatAppChat() {
     mqttClientRef.current.publish(CHAT_TOPIC, JSON.stringify(msg));
   };
 
+  const handleTypingBroadcast = () => {
+    const now = Date.now();
+    if (now - lastTypingSentRef.current > 2000) {
+      lastTypingSentRef.current = now;
+      mqttClientRef.current?.publish(CHAT_TOPIC, JSON.stringify({ type: 'TYPING', user: username }));
+    }
+  };
+
   const handleIncomingChatMessage = (data: any) => {
     if (data.type === 'HEARTBEAT') {
       setOnlineUsers(prev => {
@@ -202,7 +213,16 @@ export default function WhatAppChat() {
       return;
     }
 
-    // Admin commands sync
+    if (data.type === 'TYPING' && data.user !== username) {
+      setTypingStatus(`${data.user} يكتب الآن...`);
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = setTimeout(() => {
+        setTypingStatus('');
+      }, 3000);
+      return;
+    }
+
+    // Admin commands
     if (data.type === 'LOCK_CHAT') {
       setIsChatLocked(data.locked);
       return;
@@ -242,7 +262,6 @@ export default function WhatAppChat() {
       return;
     }
 
-    // Ephemeral RAM: Ignore messages sent before user joined
     if (data.id && data.user) {
       setMessages(prev => (prev.some(m => m.id === data.id) ? prev : [...prev, data]));
       if (data.user !== username) {
@@ -256,7 +275,6 @@ export default function WhatAppChat() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Login handler
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = username.trim();
@@ -327,7 +345,6 @@ export default function WhatAppChat() {
       }
     }
 
-    // General AI Question
     try {
       const aiAns = await askModernAI(cleanPrompt);
       systemBotReply(aiAns);
@@ -336,7 +353,6 @@ export default function WhatAppChat() {
     }
   };
 
-  // Send message function (Prevent duplicate + support text with image)
   const sendMsg = (txt = inputMsg) => {
     if (Date.now() - lastSendTimeRef.current < 400) return;
     if (isChatLocked && !isAdmin) { alert('المحادثة مقفلة حالياً من قبل المشرف'); return; }
@@ -348,7 +364,6 @@ export default function WhatAppChat() {
 
     lastSendTimeRef.current = Date.now();
 
-    // Check admin command in chat
     if (textToSend.startsWith('/admin ')) {
       const pin = textToSend.replace('/admin ', '').trim();
       if (pin === ADMIN_PIN) {
@@ -379,7 +394,6 @@ export default function WhatAppChat() {
     setAttachedImage(null);
     playAppSound('send');
 
-    // AI bot triggers with # prefix (Admin only)
     if (textToSend.startsWith('#')) {
       if (!isAdmin) {
         alert('عذراً، الذكاء الاصطناعي (#) مخصص للمشرف فقط!');
@@ -472,7 +486,7 @@ export default function WhatAppChat() {
     stopCameraPreview();
   };
 
-  // Dedicated Call System (60 FPS & WebRTC)
+  // Call System (Restored to Overlay Modal)
   const handleIncomingCallSignal = async (data: any) => {
     if (data.sender === username) return;
 
@@ -481,7 +495,7 @@ export default function WhatAppChat() {
         const accept = window.confirm(`مكالمة فيديو واردة من ${data.sender}. هل تقبل؟`);
         if (accept) {
           setIsInCall(true);
-          setActivePage('call');
+          setShowCallModal(true);
           await startLocalCallStream();
           createPeerConnection(data.sender, false);
         }
@@ -498,10 +512,6 @@ export default function WhatAppChat() {
       try {
         await peerConnectionRef.current?.addIceCandidate(new RTCIceCandidate(data.candidate));
       } catch {}
-    } else if (data.type === 'FRAME_60FPS' && isInCall && isSpeakerMuted === false) {
-      if (remoteVideoRef.current && !remoteVideoRef.current.srcObject) {
-        (remoteVideoRef.current as any).src = data.frame;
-      }
     } else if (data.type === 'HANGUP') {
       endCall(false);
     }
@@ -555,7 +565,7 @@ export default function WhatAppChat() {
 
   const initiateCall = async () => {
     setIsInCall(true);
-    setActivePage('call');
+    setShowCallModal(true);
     const s = await startLocalCallStream();
     if (s) {
       createPeerConnection('all', true);
@@ -572,7 +582,7 @@ export default function WhatAppChat() {
     peerConnectionRef.current?.close();
     peerConnectionRef.current = null;
     setIsInCall(false);
-    setActivePage('chat');
+    setShowCallModal(false);
   };
 
   const toggleMic = () => {
@@ -595,7 +605,6 @@ export default function WhatAppChat() {
     }
   };
 
-  // Kicked screen
   if (isKicked) {
     return (
       <div className="h-screen w-screen bg-red-950 text-white flex flex-col items-center justify-center p-6 text-center font-sans">
@@ -606,7 +615,6 @@ export default function WhatAppChat() {
     );
   }
 
-  // Login view
   if (!isLoggedIn) {
     return (
       <div className="h-screen w-screen bg-[#075e54] flex items-center justify-center p-4 font-sans" dir="rtl">
@@ -624,7 +632,7 @@ export default function WhatAppChat() {
               placeholder="اكتب اسمك المستعار..."
               value={username}
               onChange={e => setUsername(e.target.value)}
-              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm"
+              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 text-sm text-gray-900 bg-white"
             />
             <button
               type="submit"
@@ -654,7 +662,13 @@ export default function WhatAppChat() {
               {username} {isAdmin && <span className="bg-amber-400 text-black text-[9px] px-1.5 py-0.5 rounded-full font-black">مشرف</span>}
             </span>
             <span className="text-[10px] text-gray-200">
-              {isChatLocked ? '🔒 الشات مقفل' : `🟢 متصل (${onlineUsers.length + 1})`}
+              {typingStatus ? (
+                <span className="text-yellow-300 font-bold animate-pulse">{typingStatus}</span>
+              ) : isChatLocked ? (
+                '🔒 الشات مقفل'
+              ) : (
+                `🟢 متصل (${onlineUsers.length + 1})`
+              )}
             </span>
           </div>
         </div>
@@ -663,12 +677,12 @@ export default function WhatAppChat() {
         <div className="flex items-center gap-1 text-sm">
           <button
             onClick={() => {
-              if (isInCall) setActivePage(activePage === 'call' ? 'chat' : 'call');
+              if (isInCall) setShowCallModal(!showCallModal);
               else initiateCall();
             }}
             className={`px-2 py-1 rounded-md text-xs font-bold transition flex items-center gap-1 ${isInCall ? 'bg-amber-500 text-black animate-pulse' : 'bg-black/20 hover:bg-black/30'}`}
           >
-            📹 {isInCall ? (activePage === 'call' ? 'الرجوع للشات' : 'عرض المكالمة') : 'اتصال'}
+            📹 {isInCall ? (showCallModal ? 'إخفاء المكالمة' : 'عرض المكالمة') : 'اتصال'}
           </button>
 
           <button
@@ -695,7 +709,6 @@ export default function WhatAppChat() {
             ⚙️
           </button>
 
-          {/* Theme Selector */}
           <select
             value={theme}
             onChange={e => setTheme(e.target.value as ThemeKey)}
@@ -708,24 +721,168 @@ export default function WhatAppChat() {
         </div>
       </header>
 
-      {/* DEDICATED CALL PAGE */}
-      {activePage === 'call' ? (
-        <div className="flex-1 bg-gray-900 flex flex-col justify-between p-3 overflow-hidden text-white">
-          <div className="flex justify-between items-center bg-gray-800/80 px-4 py-2 rounded-xl text-xs">
-            <span>مكالمة فيديو عالية الدقة (60 FPS)</span>
-            <button onClick={() => setActivePage('chat')} className="bg-emerald-600 px-3 py-1 rounded font-bold">
-              الرجوع للشات مع استمرار المكالمة 💬
+      {/* CHAT VIEW */}
+      <main className="flex-1 flex flex-col overflow-hidden relative">
+        <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          {messages.map(m => {
+            if (m.type === 'system') {
+              return (
+                <div key={m.id} className="flex justify-center my-1">
+                  <span className="bg-black/30 backdrop-blur-sm text-white text-[11px] px-3 py-0.5 rounded-full shadow-sm">
+                    {m.text}
+                  </span>
+                </div>
+              );
+            }
+
+            const isMe = m.user === username;
+            return (
+              <div key={m.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} group relative select-text`}>
+                <div className={`max-w-[85%] sm:max-w-md rounded-xl p-2.5 shadow-sm text-sm relative ${isMe ? currentTheme.bubbleSent : currentTheme.bubbleRecv}`}>
+                  {m.replyTo && (
+                    <div className="bg-black/5 border-r-4 border-emerald-600 p-1.5 rounded mb-1 text-[11px] text-gray-700">
+                      <span className="font-bold">{m.replyTo.user}: </span>
+                      <span>{m.replyTo.text || 'وسائط'}</span>
+                    </div>
+                  )}
+
+                  {!isMe && (
+                    <p className="text-[11px] font-bold text-emerald-700 mb-0.5">{m.user}</p>
+                  )}
+
+                  {m.mediaUrl && m.type === 'image' && (
+                    <img src={m.mediaUrl} alt="صورة" className="rounded-lg max-h-60 w-auto object-cover mb-1 cursor-pointer" onClick={() => window.open(m.mediaUrl, '_blank')} />
+                  )}
+
+                  {m.text && <p className="text-sm select-text whitespace-pre-wrap break-words">{m.text}</p>}
+
+                  {/* Message Time (Without checkmarks) */}
+                  <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-gray-500">
+                    <span>{m.time}</span>
+                  </div>
+
+                  {/* Reactions */}
+                  {m.reactions && Object.keys(m.reactions).length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {Object.entries(m.reactions).map(([emoji, users]) => users.length > 0 && (
+                        <button key={emoji} onClick={() => toggleReaction(m.id, emoji)} className="bg-white/80 rounded-full px-1.5 py-0.5 text-[10px] shadow-sm border border-gray-200">
+                          {emoji} {users.length}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Message Actions */}
+                <div className="opacity-0 group-hover:opacity-100 transition flex items-center gap-1 mt-0.5 text-xs bg-white/90 shadow px-2 py-0.5 rounded-full border border-gray-200">
+                  <button onClick={() => setReplyMsg(m)} title="رد" className="hover:scale-125 transition">↩️</button>
+                  <button onClick={() => copyMessage(m.text || m.mediaUrl || '')} title="نسخ" className="hover:scale-125 transition">📋</button>
+                  <button onClick={() => toggleReaction(m.id, '❤️')} className="hover:scale-125 transition">❤️</button>
+                  <button onClick={() => toggleReaction(m.id, '😂')} className="hover:scale-125 transition">😂</button>
+                  <button onClick={() => toggleReaction(m.id, '👍')} className="hover:scale-125 transition">👍</button>
+                  {(isMe || isAdmin) && (
+                    <button onClick={() => deleteMessage(m.id)} title="حذف" className="text-red-500 hover:scale-125 transition">🗑️</button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Typing indicator above input */}
+        {typingStatus && (
+          <div className="px-4 py-1 text-xs text-emerald-700 font-bold bg-white/70 border-t border-gray-200 animate-pulse flex items-center gap-1">
+            <span>✏️</span> {typingStatus}
+          </div>
+        )}
+
+        {/* Reply Quote Preview */}
+        {replyMsg && (
+          <div className="p-2 bg-emerald-50 text-xs flex justify-between items-center border-b border-emerald-200 flex-shrink-0">
+            <span>↩️ الرد على <b>{replyMsg.user}</b>: {replyMsg.text || 'وسائط'}</span>
+            <button type="button" onClick={() => setReplyMsg(null)} className="text-red-500 font-bold px-2">✕</button>
+          </div>
+        )}
+
+        {/* Attached Image Preview */}
+        {attachedImage && (
+          <div className="p-2 bg-gray-100 flex items-center justify-between border-b border-gray-300 flex-shrink-0">
+            <div className="flex items-center gap-2 overflow-hidden">
+              <img src={attachedImage} alt="مرفق" className="w-12 h-12 object-cover rounded-lg border border-gray-300 flex-shrink-0" />
+              <span className="text-xs text-gray-700 font-bold truncate">📷 تم إرفاق الصورة (اكتب رسالتك معها واضغط إرسال)</span>
+            </div>
+            <button type="button" onClick={() => setAttachedImage(null)} className="bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs font-bold hover:bg-red-600 flex-shrink-0">✕</button>
+          </div>
+        )}
+
+        {/* Stickers Tray */}
+        {showStickers && (
+          <div className="p-2 bg-white/95 border-t border-gray-200 grid grid-cols-6 gap-2 text-2xl flex-shrink-0">
+            {['😂', '❤️', '🔥', '👏', '😍', '👍', '🎉', '🌹', '✨', '😎', '🙏', '💯'].map(st => (
+              <button key={st} onClick={() => { sendMsg(st); setShowStickers(false); }} className="hover:scale-125 transition">
+                {st}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Chat Input Bar */}
+        <form onSubmit={e => { e.preventDefault(); sendMsg(); }} className="p-2 bg-[#f0f2f5] flex items-center gap-1.5 border-t border-gray-200 flex-shrink-0">
+          <button type="button" onClick={() => setShowStickers(!showStickers)} className="text-xl p-1 text-gray-600 hover:text-gray-800">
+            😊
+          </button>
+
+          <label className="text-xl p-1 text-gray-600 hover:text-gray-800 cursor-pointer" title="إرفاق صورة">
+            📎
+            <input type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
+          </label>
+
+          <button type="button" onClick={openCamera} className="text-xl p-1 text-gray-600 hover:text-gray-800" title="كاميرا سريعة">
+            📷
+          </button>
+
+          <input
+            type="text"
+            placeholder={isChatLocked && !isAdmin ? 'الشات مقفل بواسطة المشرف...' : attachedImage ? 'اكتب كلاماً مع الصورة واضغط إرسال...' : 'اكتب رسالة أو # للذكاء الاصطناعي...'}
+            disabled={isChatLocked && !isAdmin}
+            value={inputMsg}
+            onPaste={handlePaste}
+            onChange={e => {
+              setInputMsg(e.target.value);
+              handleTypingBroadcast();
+            }}
+            className="flex-1 bg-white text-gray-900 placeholder-gray-500 px-3 py-2 rounded-full border border-gray-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-sm font-medium"
+          />
+
+          <button
+            type="submit"
+            className="bg-[#00a884] hover:bg-[#008f6f] text-white p-2.5 rounded-full flex items-center justify-center shadow-md transition disabled:opacity-50"
+            disabled={isChatLocked && !isAdmin}
+          >
+            ➤
+          </button>
+        </form>
+      </main>
+
+      {/* CALL MODAL OVERLAY (Restored to previous popup style) */}
+      {isInCall && showCallModal && (
+        <div className="fixed inset-0 bg-black/90 z-50 flex flex-col justify-between p-3 text-white">
+          <div className="flex justify-between items-center bg-gray-800 px-4 py-2 rounded-xl text-xs">
+            <span>📹 مكالمة جارية</span>
+            <button onClick={() => setShowCallModal(false)} className="bg-emerald-600 hover:bg-emerald-700 px-3 py-1 rounded font-bold">
+              تصغير المكالمة والرجوع للشات 💬
             </button>
           </div>
 
           <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3 my-3 overflow-hidden items-center">
-            <div className="relative h-full bg-black rounded-2xl overflow-hidden border border-gray-700 flex items-center justify-center min-h-[180px]">
+            <div className="relative h-full bg-black rounded-2xl overflow-hidden border border-gray-700 flex items-center justify-center min-h-[160px]">
               <video ref={localVideoRef} autoPlay playsInline muted className={`w-full h-full object-cover ${isCamOff ? 'hidden' : ''}`} />
               {isCamOff && <div className="text-gray-400 text-sm font-bold">الكاميرا مطفأة</div>}
               <span className="absolute bottom-2 right-2 bg-black/60 px-2 py-1 rounded text-xs">أنت {isMicMuted && '🔇'}</span>
             </div>
 
-            <div className="relative h-full bg-black rounded-2xl overflow-hidden border border-gray-700 flex items-center justify-center min-h-[180px]">
+            <div className="relative h-full bg-black rounded-2xl overflow-hidden border border-gray-700 flex items-center justify-center min-h-[160px]">
               <video ref={remoteVideoRef} autoPlay playsInline muted={isSpeakerMuted} className="w-full h-full object-cover" />
               <span className="absolute bottom-2 right-2 bg-black/60 px-2 py-1 rounded text-xs">الطرف الآخر {isSpeakerMuted && '🔇'}</span>
             </div>
@@ -741,150 +898,11 @@ export default function WhatAppChat() {
             <button onClick={() => setIsSpeakerMuted(!isSpeakerMuted)} className={`w-12 h-12 rounded-full font-bold flex items-center justify-center text-lg ${isSpeakerMuted ? 'bg-red-600' : 'bg-gray-700'}`}>
               {isSpeakerMuted ? '🔇' : '🔊'}
             </button>
-            <button onClick={() => setIs60fps(!is60fps)} className={`px-3 py-2 rounded-full text-xs font-bold ${is60fps ? 'bg-emerald-600' : 'bg-gray-700'}`}>
-              60 FPS
-            </button>
             <button onClick={() => endCall(true)} className="bg-red-600 hover:bg-red-700 text-white px-6 py-3 rounded-full font-bold shadow-lg">
               إنهاء المكالمة 📞
             </button>
           </div>
         </div>
-      ) : (
-        /* CHAT PAGE */
-        <main className="flex-1 flex flex-col overflow-hidden relative">
-          {/* Messages Feed */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-2">
-            {messages.map(m => {
-              if (m.type === 'system') {
-                return (
-                  <div key={m.id} className="flex justify-center my-1">
-                    <span className="bg-black/30 backdrop-blur-sm text-white text-[11px] px-3 py-0.5 rounded-full shadow-sm">
-                      {m.text}
-                    </span>
-                  </div>
-                );
-              }
-
-              const isMe = m.user === username;
-              return (
-                <div key={m.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} group relative select-text`}>
-                  <div className={`max-w-[85%] sm:max-w-md rounded-xl p-2.5 shadow-sm text-sm relative ${isMe ? currentTheme.bubbleSent : currentTheme.bubbleRecv}`}>
-                    {/* Quoted message */}
-                    {m.replyTo && (
-                      <div className="bg-black/5 border-r-4 border-emerald-600 p-1.5 rounded mb-1 text-[11px] text-gray-700">
-                        <span className="font-bold">{m.replyTo.user}: </span>
-                        <span>{m.replyTo.text || 'وسائط'}</span>
-                      </div>
-                    )}
-
-                    {!isMe && (
-                      <p className="text-[11px] font-bold text-emerald-700 mb-0.5">{m.user}</p>
-                    )}
-
-                    {m.mediaUrl && m.type === 'image' && (
-                      <img src={m.mediaUrl} alt="صورة" className="rounded-lg max-h-60 w-auto object-cover mb-1 cursor-pointer" onClick={() => window.open(m.mediaUrl, '_blank')} />
-                    )}
-
-                    {m.text && <p className="text-sm select-text whitespace-pre-wrap break-words">{m.text}</p>}
-
-                    <div className="flex items-center justify-end gap-1 mt-1 text-[10px] text-gray-500">
-                      <span>{m.time}</span>
-                      {isMe && <span className="text-sky-500 font-bold">✓✓</span>}
-                    </div>
-
-                    {/* Reactions footer */}
-                    {m.reactions && Object.keys(m.reactions).length > 0 && (
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {Object.entries(m.reactions).map(([emoji, users]) => users.length > 0 && (
-                          <button key={emoji} onClick={() => toggleReaction(m.id, emoji)} className="bg-white/80 rounded-full px-1.5 py-0.5 text-[10px] shadow-sm border border-gray-200">
-                            {emoji} {users.length}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Message Action Bar (Copy, Reply, React, Delete) */}
-                  <div className="opacity-0 group-hover:opacity-100 transition flex items-center gap-1 mt-0.5 text-xs bg-white/90 shadow px-2 py-0.5 rounded-full border border-gray-200">
-                    <button onClick={() => setReplyMsg(m)} title="رد" className="hover:scale-125 transition">↩️</button>
-                    <button onClick={() => copyMessage(m.text || m.mediaUrl || '')} title="نسخ" className="hover:scale-125 transition">📋</button>
-                    <button onClick={() => toggleReaction(m.id, '❤️')} className="hover:scale-125 transition">❤️</button>
-                    <button onClick={() => toggleReaction(m.id, '😂')} className="hover:scale-125 transition">😂</button>
-                    <button onClick={() => toggleReaction(m.id, '👍')} className="hover:scale-125 transition">👍</button>
-                    {(isMe || isAdmin) && (
-                      <button onClick={() => deleteMessage(m.id)} title="حذف" className="text-red-500 hover:scale-125 transition">🗑️</button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* Reply Quote Preview */}
-          {replyMsg && (
-            <div className="p-2 bg-emerald-50 text-xs flex justify-between items-center border-b border-emerald-200 flex-shrink-0">
-              <span>↩️ الرد على <b>{replyMsg.user}</b>: {replyMsg.text || 'وسائط'}</span>
-              <button type="button" onClick={() => setReplyMsg(null)} className="text-red-500 font-bold px-2">✕</button>
-            </div>
-          )}
-
-          {/* Attached Image Preview with Cancel button */}
-          {attachedImage && (
-            <div className="p-2 bg-gray-100 flex items-center justify-between border-b border-gray-300 flex-shrink-0">
-              <div className="flex items-center gap-2 overflow-hidden">
-                <img src={attachedImage} alt="مرفق" className="w-12 h-12 object-cover rounded-lg border border-gray-300 flex-shrink-0" />
-                <span className="text-xs text-gray-700 font-bold truncate">📷 تم إرفاق الصورة (اكتب رسالتك معها واضغط إرسال)</span>
-              </div>
-              <button type="button" onClick={() => setAttachedImage(null)} className="bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs font-bold hover:bg-red-600 flex-shrink-0">✕</button>
-            </div>
-          )}
-
-          {/* Stickers Tray */}
-          {showStickers && (
-            <div className="p-2 bg-white/95 border-t border-gray-200 grid grid-cols-6 gap-2 text-2xl flex-shrink-0">
-              {['😂', '❤️', '🔥', '👏', '😍', '👍', '🎉', '🌹', '✨', '😎', '🙏', '💯'].map(st => (
-                <button key={st} onClick={() => { sendMsg(st); setShowStickers(false); }} className="hover:scale-125 transition">
-                  {st}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Chat Input Bar */}
-          <form onSubmit={e => { e.preventDefault(); sendMsg(); }} className="p-2 bg-[#f0f2f5] flex items-center gap-1.5 border-t border-gray-200 flex-shrink-0">
-            <button type="button" onClick={() => setShowStickers(!showStickers)} className="text-xl p-1 text-gray-600 hover:text-gray-800">
-              😊
-            </button>
-
-            <label className="text-xl p-1 text-gray-600 hover:text-gray-800 cursor-pointer" title="إرفاق صورة">
-              📎
-              <input type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
-            </label>
-
-            <button type="button" onClick={openCamera} className="text-xl p-1 text-gray-600 hover:text-gray-800" title="كاميرا سريعة">
-              📷
-            </button>
-
-            <input
-              type="text"
-              placeholder={isChatLocked && !isAdmin ? 'الشات مقفل بواسطة المشرف...' : attachedImage ? 'اكتب كلاماً مع الصورة واضغط إرسال...' : 'اكتب رسالة أو # لسؤال الذكاء الاصطناعي...'}
-              disabled={isChatLocked && !isAdmin}
-              value={inputMsg}
-              onPaste={handlePaste}
-              onChange={e => setInputMsg(e.target.value)}
-              className="flex-1 bg-white px-3 py-2 rounded-full border border-gray-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 text-sm"
-            />
-
-            <button
-              type="submit"
-              className="bg-[#00a884] hover:bg-[#008f6f] text-white p-2.5 rounded-full flex items-center justify-center shadow-md transition disabled:opacity-50"
-              disabled={isChatLocked && !isAdmin}
-            >
-              ➤
-            </button>
-          </form>
-        </main>
       )}
 
       {/* QUICK CAMERA MODAL */}
@@ -982,7 +1000,7 @@ export default function WhatAppChat() {
                   placeholder="رمز المشرف..."
                   value={adminInputPin}
                   onChange={e => setAdminInputPin(e.target.value)}
-                  className="w-full px-3 py-2 border rounded-xl text-center text-sm font-bold"
+                  className="w-full px-3 py-2 border rounded-xl text-center text-sm font-bold text-gray-900 bg-white"
                 />
                 <button
                   onClick={() => {
@@ -1031,7 +1049,7 @@ export default function WhatAppChat() {
                     placeholder="اسم العضو بالضبط..."
                     value={adminActionUser}
                     onChange={e => setAdminActionUser(e.target.value)}
-                    className="w-full p-2 border rounded-lg text-xs"
+                    className="w-full p-2 border rounded-lg text-xs text-gray-900 bg-white"
                   />
 
                   <div className="flex gap-2">
@@ -1073,7 +1091,7 @@ export default function WhatAppChat() {
                       placeholder="الاسم الجديد..."
                       value={adminNewName}
                       onChange={e => setAdminNewName(e.target.value)}
-                      className="flex-1 p-2 border rounded-lg text-xs"
+                      className="flex-1 p-2 border rounded-lg text-xs text-gray-900 bg-white"
                     />
                     <button
                       onClick={() => {
